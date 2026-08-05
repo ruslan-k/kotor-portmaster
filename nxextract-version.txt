@@ -1,0 +1,8 @@
+1.2.2
+upstream: nextos_ports_android/suportando_outros_devices/extrator-universal @ 1.2.2
+nxextract.py sha256=a47c7db026fad9fc9f8a355c9cb6bd9910a9319127885148c6a513151e222767
+nxextract-ui sha256=046afb583f5a211c946495e639409f81d9cfec706788eeccb7924b0e8e5a50b6
+nxextract-runtime-env.sh sha256=332919a9960d4317563b647f9932d1a4367da147a425fe2f78eafd706f01563f
+run-extractor.sh sha256=3c61f638a25f0ca9c5c5a94d33660886aaff17a18347c9e954afd4b0e9b3efba
+extractor.json sha256=fb5781364272335a0c403962c43dc7499fc56424debe48916c71f5889a08f2c7
+patches locais: 0

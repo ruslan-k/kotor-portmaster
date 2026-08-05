@@ -1,0 +1,173 @@
+#!/bin/bash
+# Star Wars: Knights of the Old Republic (Aspyr/Odyssey, armeabi-v7a,
+# SDL2 + FMOD + GLES2) -> so-loader ARMHF, multi-device.
+#
+# Implementacao unica do port. O arquivo visivel em ports/ so faz exec aqui.
+# Padrao: suportando_outros_devices/launcher-portmaster.md
+# Fonte estrutural: ports/asm2_127 (TASM2, ARMHF aprovado no R36S).
+#
+# Nao fixa SDL_VIDEODRIVER/SDL_AUDIODRIVER: a escolha e do firmware.
+# Nao administra o frontend: sem systemctl, sem mask, sem pkill de ES.
+
+GAMEDIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+cd "$GAMEDIR" || exit 1
+
+# ---------------------------------------------------------------- log (dono unico)
+[ -s "$GAMEDIR/debug.log" ] && mv -f -- "$GAMEDIR/debug.log" "$GAMEDIR/debug.prev.log"
+exec >"$GAMEDIR/debug.log" 2>&1
+echo "== KOTOR $(date -u '+%Y-%m-%dT%H:%M:%SZ') =="
+
+# ---------------------------------------------------------------- PortMaster (opcional)
+XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
+for c in /opt/system/Tools/PortMaster /opt/tools/PortMaster \
+         "$XDG_DATA_HOME/PortMaster" /roms/ports/PortMaster \
+         /roms2/ports/PortMaster /storage/roms/ports/PortMaster \
+         /mnt/mmc/PORTS/PortMaster /mnt/sdcard/PORTS/PortMaster; do
+  [ -f "$c/control.txt" ] && { controlfolder="$c"; break; }
+done
+if [ -n "$controlfolder" ]; then
+  echo "portmaster: $controlfolder"
+  # shellcheck source=/dev/null
+  source "$controlfolder/control.txt" 2>/dev/null
+  case "$CFW_NAME" in
+    *[!A-Za-z0-9._-]*|"") : ;;
+    *) [ -f "$controlfolder/mod_${CFW_NAME}.txt" ] && source "$controlfolder/mod_${CFW_NAME}.txt" 2>/dev/null ;;
+  esac
+  command -v get_controls >/dev/null 2>&1 && get_controls
+fi
+
+fail() {
+  echo "ERRO: $*"
+  [ -n "$CUR_TTY" ] && echo "KOTOR: $*" > "$CUR_TTY" 2>/dev/null
+  exit 1
+}
+
+# ---------------------------------------------------------------- selecao de runtime
+# kotor-universal = ELF externo de baixa glibc (<= 2.30).
+# kotor           = build NextOS (glibc corrente), so quando a libc do host aguenta.
+libc_ver=$(ldd --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+$')
+BIN=""
+if [ -f "$GAMEDIR/kotor" ] && [ -n "$libc_ver" ] && \
+   [ "$(printf '%s\n2.31\n' "$libc_ver" | sort -V | head -1)" = "2.31" ]; then
+  BIN="$GAMEDIR/kotor"
+elif [ -f "$GAMEDIR/kotor-universal" ]; then
+  BIN="$GAMEDIR/kotor-universal"
+elif [ -f "$GAMEDIR/kotor" ]; then
+  BIN="$GAMEDIR/kotor"
+fi
+[ -n "$BIN" ] || fail "nenhum runtime do KOTOR encontrado"
+echo "runtime: $(basename "$BIN")  (glibc host ${libc_ver:-?})"
+
+INPUT_LIB=""
+for i in libkotor_input-universal.so libkotor_input.so; do
+  [ -f "$GAMEDIR/$i" ] && { INPUT_LIB="$GAMEDIR/$i"; break; }
+done
+
+# ---------------------------------------------------------------- lock + instancia antiga
+LOCKDIR="$GAMEDIR/.lock"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$GAMEDIR/.lockfile"
+  flock -n 9 || fail "outra instancia do KOTOR ja esta rodando"
+else
+  if ! mkdir "$LOCKDIR" 2>/dev/null; then
+    owner=$(cat "$LOCKDIR/owner" 2>/dev/null)
+    opid=${owner%% *}; ost=${owner#* }
+    cur=$(awk '{print $22}' "/proc/$opid/stat" 2>/dev/null)
+    if [ -n "$opid" ] && [ "$cur" = "$ost" ]; then
+      fail "outra instancia do KOTOR ja esta rodando (pid $opid)"
+    fi
+    rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" 2>/dev/null || fail "nao consegui travar"
+  fi
+  echo "$$ $(awk '{print $22}' "/proc/$$/stat" 2>/dev/null)" > "$LOCKDIR/owner"
+  trap 'rm -rf "$LOCKDIR"' EXIT
+fi
+
+# instancia antiga provada por /proc, nunca pkill amplo
+old_pids() {
+  for p in /proc/[0-9]*; do
+    pid=${p#/proc/}
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    exe=$(readlink "$p/exe" 2>/dev/null) || continue
+    case "$exe" in
+      "$GAMEDIR/kotor"|"$GAMEDIR/kotor-universal"| \
+      "$GAMEDIR/kotor (deleted)"|"$GAMEDIR/kotor-universal (deleted)") echo "$pid" ;;
+    esac
+  done
+}
+stale=$(old_pids)
+if [ -n "$stale" ]; then
+  echo "instancia anterior: $stale"
+  kill -TERM $stale 2>/dev/null
+  for _ in 1 2 3 4 5 6 7 8; do
+    sleep 1; [ -z "$(old_pids)" ] && break
+  done
+  stale=$(old_pids)
+  [ -n "$stale" ] && { kill -KILL $stale 2>/dev/null; sleep 1; }
+  [ -n "$(old_pids)" ] && fail "instancia anterior nao encerrou"
+fi
+
+# ---------------------------------------------------------------- NXExtract (BYO-data)
+# UI nativa AArch64 roda ANTES do jogo, em outro processo, com libs do
+# firmware — nada do escopo privado do jogo vaza pra ela. Interpretador
+# explicito: bit +x nao sobrevive a zip/FAT.
+if [ -f "$GAMEDIR/run-extractor.sh" ] && [ -f "$GAMEDIR/extractor.json" ]; then
+  NXEXTRACT_GAME_DIR="$GAMEDIR" \
+    bash "$GAMEDIR/nxextract-runtime-env.sh" \
+    bash "$GAMEDIR/run-extractor.sh" || {
+      st=$?
+      command -v pm_finish >/dev/null 2>&1 && pm_finish
+      fail "instalacao dos dados nao concluida (status $st)"
+    }
+fi
+
+# ---------------------------------------------------------------- gate de artefatos
+# Quem decide se o jogo inicia e a presenca do payload, nunca o resultado de
+# faxina do extrator. Payload parcial = recusar, nunca abrir quebrado.
+for f in libKOTOR.so libandroid_port.so libfmod.so libfreetype.so \
+         libhidapi.so libLzmaLib.so libminiz.so main.obb patch.obb \
+         assets/kotor.vert; do
+  [ -f "$GAMEDIR/$f" ] || fail "arquivo obrigatorio ausente: $f (instale os dados pelo APK do jogo)"
+done
+
+# ---------------------------------------------------------------- ambiente do jogo
+export HOME="$GAMEDIR"
+# firmware primeiro; o blob 32-bit do device (quando existir) antes das nossas
+LIBS=""
+for d in /usr/local/lib/arm-linux-gnueabihf /usr/lib/arm-linux-gnueabihf /lib/arm-linux-gnueabihf /usr/lib; do
+  [ -d "$d" ] && LIBS="${LIBS:+$LIBS:}$d"
+done
+export LD_LIBRARY_PATH="${LIBS}:$GAMEDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export KOTOR_HIGH_RES="${KOTOR_HIGH_RES:-1}"
+# O build Android pede Java AudioTrack, inexistente aqui: o loader liga o
+# backend OpenSL nativo do FMOD na ponte SDL.
+export KOTOR_FMOD_OPENSL="${KOTOR_FMOD_OPENSL:-1}"
+# socket Pulse so quando ele existe de verdade; senao SDL escolhe sozinho
+for s in /var/run/pulse/native /run/pulse/native; do
+  [ -S "$s" ] && { export PULSE_SERVER="unix:$s"; break; }
+done
+
+KOTOR_CONTROLLER_MAPPINGS="03000000100800000100000010010000,Twin PS2 Adapter,a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a3,righty:a2,start:b9,x:b3,y:b0,platform:Linux,
+0300605b100800000100000010010000,USB Gamepad,a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a3,righty:a2,start:b9,x:b3,y:b0,platform:Linux,"
+if [ -n "$sdl_controllerconfig" ]; then
+  export SDL_GAMECONTROLLERCONFIG="${sdl_controllerconfig}
+${KOTOR_CONTROLLER_MAPPINGS}"
+else
+  export SDL_GAMECONTROLLERCONFIG="$KOTOR_CONTROLLER_MAPPINGS"
+fi
+# o normalizador de pad cru so entra quando o pad exigir (ver kotor_input.c)
+[ -n "$INPUT_LIB" ] && export LD_PRELOAD="$INPUT_LIB${LD_PRELOAD:+:$LD_PRELOAD}"
+
+command -v pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
+
+# ---------------------------------------------------------------- jogo (foreground)
+# Padrao simples do launcher-portmaster.md: o jogo E o processo em primeiro
+# plano. SELECT+START e SIGTERM ja convergem no mesmo shutdown DENTRO do
+# binario, entao o launcher nao inventa um segundo teardown nem precisa de
+# filho supervisionado.
+"$BIN"
+status=$?
+echo "== fim (status $status) =="
+
+command -v pm_finish >/dev/null 2>&1 && pm_finish
+exit $status
