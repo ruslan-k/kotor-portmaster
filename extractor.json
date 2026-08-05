@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "kotor-nextos",
-  "version": "1.0.10-53-universal-1",
+  "version": "1.0.10-53-universal-2",
   "title": "STAR WARS: KOTOR",
   "abi_order": [
     "armeabi-v7a"
@@ -144,12 +144,9 @@
       "source": {
         "kind": "entries",
         "patterns": [
-          "assets/*"
+          "assets/**"
         ],
-        "strip_prefix": "assets/",
-        "scopes": [
-          "apk"
-        ]
+        "strip_prefix": "assets/"
       },
       "destination": "assets",
       "validate": {
@@ -186,7 +183,9 @@
           "**/main.*.obb",
           "main.*.obb",
           "**/main.obb",
-          "main.obb"
+          "main.obb",
+          "*.obb",
+          "**/*.obb"
         ],
         "file_extensions": [
           ".obb"
@@ -209,7 +208,9 @@
           "**/patch.*.obb",
           "patch.*.obb",
           "**/patch.obb",
-          "patch.obb"
+          "patch.obb",
+          "*.obb",
+          "**/*.obb"
         ],
         "file_extensions": [
           ".obb"

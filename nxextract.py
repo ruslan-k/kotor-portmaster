@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 
-NXEXTRACT_VERSION = "1.2.2"
+NXEXTRACT_VERSION = "1.2.3"
 FORMAT_VERSION = 1
 CHUNK_SIZE = 1024 * 1024
 DEFAULT_SAFETY_BYTES = 128 * 1024 * 1024
@@ -1020,6 +1020,13 @@ def discover_inputs(recipe, game_dir, explicit_inputs, logger):
             result.bundles.append(path)
         elif classification == "archive":
             result.generic_archives.append(path)
+            if Path(path).suffix.lower() == ".obb":
+                # Android OBBs are frequently plain ZIPs (Aspyr, Gameloft,
+                # Rockstar). The archive itself is the payload: keep it as a
+                # loose-file candidate too, so `file`/`entry_or_file` rules can
+                # select the OBB directly while `entry` rules may still look
+                # inside it.
+                result.loose.append(path)
         else:
             suffix = Path(path).suffix.lower()
             if suffix in extensions:
