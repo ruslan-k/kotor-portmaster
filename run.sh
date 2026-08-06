@@ -18,6 +18,10 @@ exec >"$GAMEDIR/debug.log" 2>&1
 echo "== KOTOR $(date -u '+%Y-%m-%dT%H:%M:%SZ') =="
 
 # ---------------------------------------------------------------- PortMaster (opcional)
+# O jogo e ARMHF: os hooks do CFW (control.txt/mod_*.txt) precisam saber disso
+# ANTES de serem sourced para montar o runtime 32-bit (muOS/ROCKNIX).
+PORT_32BIT="Y"
+export PORT_32BIT
 XDG_DATA_HOME=${XDG_DATA_HOME:-$HOME/.local/share}
 for c in /opt/system/Tools/PortMaster /opt/tools/PortMaster \
          "$XDG_DATA_HOME/PortMaster" /roms/ports/PortMaster \
@@ -132,20 +136,38 @@ done
 
 # ---------------------------------------------------------------- ambiente do jogo
 export HOME="$GAMEDIR"
-# firmware primeiro; o blob 32-bit do device (quando existir) antes das nossas
+# firmware primeiro; o blob 32-bit do device (quando existir) antes das nossas.
+# CFWs AArch64 guardam o mundo ARMHF em lib32 (muOS) ou arm-linux-gnueabihf
+# (ArkOS/ROCKNIX); /usr/lib fica por ultimo (num CFW 64-bit o ld.so pula as
+# libs de classe errada e segue procurando). Padrao TASM2 (armhf validado).
 LIBS=""
-for d in /usr/local/lib/arm-linux-gnueabihf /usr/lib/arm-linux-gnueabihf /lib/arm-linux-gnueabihf /usr/lib; do
-  [ -d "$d" ] && LIBS="${LIBS:+$LIBS:}$d"
+for d in /usr/local/lib/arm-linux-gnueabihf /usr/local/lib32 \
+         /usr/lib/arm-linux-gnueabihf /lib/arm-linux-gnueabihf /usr/lib32 \
+         "$controlfolder/libs" "$controlfolder/libs.armhf" /usr/lib; do
+  [ -n "$d" ] && [ -d "$d" ] && LIBS="${LIBS:+$LIBS:}$d"
 done
 export LD_LIBRARY_PATH="${LIBS}:$GAMEDIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export KOTOR_HIGH_RES="${KOTOR_HIGH_RES:-1}"
 # O build Android pede Java AudioTrack, inexistente aqui: o loader liga o
 # backend OpenSL nativo do FMOD na ponte SDL.
 export KOTOR_FMOD_OPENSL="${KOTOR_FMOD_OPENSL:-1}"
-# socket Pulse so quando ele existe de verdade; senao SDL escolhe sozinho
-for s in /var/run/pulse/native /run/pulse/native; do
-  [ -S "$s" ] && { export PULSE_SERVER="unix:$s"; break; }
+# socket Pulse so quando ele existe de verdade; senao SDL escolhe sozinho.
+# ROCKNIX/pipewire publica o socket no runtime dir da sessao, nao em /run/pulse.
+for s in "${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/pulse/native}" \
+         /var/run/pulse/native /run/pulse/native; do
+  [ -n "$s" ] && [ -S "$s" ] && { export PULSE_SERVER="unix:$s"; break; }
 done
+
+# CFWs AArch64 roteiam o ALSA default via PipeWire. O processo ARMHF precisa
+# achar os modulos ALSA/PipeWire/SPA de 32 bits; sem isso o fallback de audio
+# do SDL morre junto com o Pulse e o SDL_Init inteiro falha (TASM2 pattern).
+for d in /usr/lib32 /usr/lib/arm-linux-gnueabihf /usr/local/lib/arm-linux-gnueabihf; do
+  [ -d "$d/pipewire-0.3" ] && export PIPEWIRE_MODULE_DIR="$d/pipewire-0.3"
+  [ -d "$d/spa-0.2" ] && export SPA_PLUGIN_DIR="$d/spa-0.2"
+  [ -f "$d/alsa-lib/libasound_module_pcm_pipewire.so" ] && export ALSA_PLUGIN_DIR="$d/alsa-lib"
+done
+[ -n "${PIPEWIRE_MODULE_DIR:-}${SPA_PLUGIN_DIR:-}${ALSA_PLUGIN_DIR:-}" ] && \
+  echo "armhf audio modules: pipewire=${PIPEWIRE_MODULE_DIR:-system} spa=${SPA_PLUGIN_DIR:-system} alsa=${ALSA_PLUGIN_DIR:-system}"
 
 KOTOR_CONTROLLER_MAPPINGS="03000000100800000100000010010000,Twin PS2 Adapter,a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a3,righty:a2,start:b9,x:b3,y:b0,platform:Linux,
 0300605b100800000100000010010000,USB Gamepad,a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a3,righty:a2,start:b9,x:b3,y:b0,platform:Linux,"
@@ -155,9 +177,6 @@ ${KOTOR_CONTROLLER_MAPPINGS}"
 else
   export SDL_GAMECONTROLLERCONFIG="$KOTOR_CONTROLLER_MAPPINGS"
 fi
-# o normalizador de pad cru so entra quando o pad exigir (ver kotor_input.c)
-[ -n "$INPUT_LIB" ] && export LD_PRELOAD="$INPUT_LIB${LD_PRELOAD:+:$LD_PRELOAD}"
-
 command -v pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
 
 # ---------------------------------------------------------------- jogo (foreground)
@@ -165,7 +184,13 @@ command -v pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
 # plano. SELECT+START e SIGTERM ja convergem no mesmo shutdown DENTRO do
 # binario, entao o launcher nao inventa um segundo teardown nem precisa de
 # filho supervisionado.
-"$BIN"
+# O normalizador de pad (32-bit) entra SO no processo do jogo: exportado, ele
+# contamina cada helper de 64 bits do wrapper com "wrong ELF class" no stderr.
+if [ -n "$INPUT_LIB" ]; then
+  LD_PRELOAD="$INPUT_LIB${LD_PRELOAD:+:$LD_PRELOAD}" "$BIN"
+else
+  "$BIN"
+fi
 status=$?
 echo "== fim (status $status) =="
 

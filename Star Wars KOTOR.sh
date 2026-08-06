@@ -6,6 +6,11 @@
 PORT_ID="kotor"
 PORT_TITLE="Star Wars KOTOR"
 
+# muOS inspects this literal marker before launching the port and exposes its
+# 32-bit GL/PipeWire/SPA runtime for the ARMHF process (TASM2 pattern).
+PORT_32BIT="Y"
+export PORT_32BIT
+
 # Resolve o PROPRIO symlink antes de procurar relativo a si: frontends criam
 # links e o $0 cru manda a busca para o lugar errado (licao SDV v1.1.6/muOS).
 SELF="$0"

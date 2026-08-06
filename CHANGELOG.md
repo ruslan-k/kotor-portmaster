@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.1
+
+Launcher fixes for AArch64 firmwares (muOS RG40XX-H and ROCKNIX RG DS
+tester reports — the game itself never got to run on either):
+
+- `PORT_32BIT="Y"` exported by the visible launcher and by `run.sh` before
+  the PortMaster hooks load: muOS inspects this literal marker to expose its
+  32-bit GL/PipeWire runtime to the ARMHF process (TASM2 pattern). Without
+  it the loader only saw the 64-bit `libGLESv2.so.2` (`wrong ELF class`).
+- Library path now probes `/usr/lib32`, `/usr/local/lib32` and the
+  PortMaster `libs`/`libs.armhf` folders ahead of `/usr/lib`.
+- 32-bit ALSA/PipeWire/SPA module directories exported when present, and the
+  PulseAudio socket probe also checks `$XDG_RUNTIME_DIR/pulse/native`
+  (pipewire-pulse): fixes `SDL_Init Error: Could not connect to PulseAudio`
+  aborting the game on ROCKNIX.
+- The input-normalizer `LD_PRELOAD` is scoped to the game process only,
+  ending the `wrong ELF class: ELFCLASS32` spam from 64-bit helper
+  processes in the wrapper.
+
 ## 1.0.0 (draft — not yet released)
 
 First universal release.
