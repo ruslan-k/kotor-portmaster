@@ -69,6 +69,7 @@ int fstat_fake(int fd, struct bionic_stat *st);
 int lstat_fake(const char *path, struct bionic_stat *st);
 void *readdir_fake(void *dirp);
 void *opendir_fake(const char *path);
+void kotor_set_win32_set_last_error(void *fn);
 void *FindFirstFileA_fake(const char *pattern, void *find_data);
 int FindNextFileA_fake(void *handle, void *find_data);
 int FindClose_fake(void *handle);

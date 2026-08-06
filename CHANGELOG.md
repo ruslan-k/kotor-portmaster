@@ -21,6 +21,17 @@ neither device could exit the game):
 - `run.sh` and the normalizer now log the mapping in `debug.log`
   (`cfw pad mapping: ...` / `kotor_input: ...`), so tester logs show
   exactly how the pad was translated.
+- Fixed the Quick Save freeze (hard-lock reported on R36S/DarkOsRE,
+  reproduced and verified on R36S/ArkOS): the engine ends directory
+  enumeration with the Win32 pair `FindNextFileA()==0` +
+  `GetLastError()==ERROR_NO_MORE_FILES`, but the loader's
+  FindFirstFileA/FindNextFileA implementations never set the Aspyr
+  compat layer's last-error, so overwriting an existing quick save spun
+  the main thread forever in the retry loop. The loader now reports
+  ERROR_NO_MORE_FILES / ERROR_FILE_NOT_FOUND / SUCCESS through the
+  layer's own SetLastError. (The first quick save always worked — the
+  empty saves/ folder fails at FindFirstFileA — which is why the freeze
+  only hit the second save onwards.)
 
 ## 1.0.2
 

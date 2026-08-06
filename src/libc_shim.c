@@ -422,6 +422,27 @@ typedef struct {
   char wildcard[260];
 } WinFindHandle;
 
+/* O engine encerra a enumeracao com o par FindNextFileA()==0 +
+ * GetLastError()==ERROR_NO_MORE_FILES.  O GetLastError que o libKOTOR importa
+ * e o do layer Win32 da Aspyr (libandroid_port), entao os fakes escrevem no
+ * last-error DELE via SetLastError.  Sem isso o engine repete FindNextFileA
+ * para sempre — era o freeze do segundo Quick Save (o primeiro passa porque a
+ * pasta saves/ vazia falha ja no FindFirstFileA). */
+#define WIN32_ERROR_SUCCESS        0ul
+#define WIN32_ERROR_FILE_NOT_FOUND 2ul
+#define WIN32_ERROR_NO_MORE_FILES  18ul
+
+static void (*win32_set_last_error)(unsigned long);
+
+void kotor_set_win32_set_last_error(void *fn) {
+  win32_set_last_error = fn;
+}
+
+static void set_win32_last_error(unsigned long code) {
+  if (win32_set_last_error)
+    win32_set_last_error(code);
+}
+
 static int wildcard_match_ci(const char *pattern, const char *name) {
   const char *star = NULL;
   const char *retry = NULL;
@@ -521,11 +542,13 @@ void *FindFirstFileA_fake(const char *pattern, void *find_data) {
                   pattern, handle->directory_path, handle->wildcard, errno);
     if (handle->directory) closedir(handle->directory);
     free(handle);
+    set_win32_last_error(WIN32_ERROR_FILE_NOT_FOUND);
     return NULL;
   }
   if (getenv("KOTOR_ASSET_TRACE") || trace_party_resource_path(pattern))
     debugPrintf("FindFirstFileA(%s) -> %s\n", pattern,
                 ((struct win32_find_data_a *)find_data)->filename);
+  set_win32_last_error(WIN32_ERROR_SUCCESS);
   return handle;
 }
 
@@ -534,6 +557,8 @@ int FindNextFileA_fake(void *opaque, void *find_data) {
   WinFindHandle *handle = opaque;
   const int found =
       find_next_file(handle, (struct win32_find_data_a *)find_data);
+  set_win32_last_error(found ? WIN32_ERROR_SUCCESS
+                             : WIN32_ERROR_NO_MORE_FILES);
   if (found && (getenv("KOTOR_ASSET_TRACE") ||
                 trace_party_resource_path(handle->directory_path)))
     debugPrintf("FindNextFileA -> %s\n",

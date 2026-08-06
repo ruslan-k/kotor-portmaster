@@ -36,6 +36,7 @@ extern size_t dynlib_numfunctions;
 extern void update_imports(void);
 extern void exidx_register(uintptr_t lo, uintptr_t hi, uintptr_t exidx, int count);
 extern void kotor_set_android_compressed_tex(void *function);
+extern void kotor_set_win32_set_last_error(void *function);
 extern void kotor_bind_fmod_api(void *init_fn, void *set_output_fn,
                                 void *get_output_fn);
 extern void kotor_bind_fmod_audio_system_api(
@@ -271,6 +272,10 @@ int main(int argc, char *argv[]) {
   if (load_module("libandroid_port.so",32, 1) < 0) return 1;
   kotor_set_android_compressed_tex(
       (void *)so_find_addr_safe("android_port_glCompressedTexImage2D"));
+  /* FindFirstFileA/FindNextFileA fakes reportam fim de enumeracao no
+   * last-error do layer Win32 da Aspyr (fix do freeze do Quick Save). */
+  kotor_set_win32_set_last_error(
+      (void *)so_find_addr_safe("_Z12SetLastErrorm"));
   /*
    * Bind the original Aspyr audio wrapper while libandroid_port is still the
    * current module, then replace only its entries in the combined table.  Its
