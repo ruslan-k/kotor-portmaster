@@ -46,6 +46,18 @@ fail() {
   exit 1
 }
 
+# Bits de execucao nao sobrevivem a zip/FAT/extracao no Windows (licao Stardew
+# v1.1.5 e RG-DS/ROCKNIX na v1.0.1: "Permission denied" em ext4). Lista COMPLETA.
+${ESUDO:-} chmod +x \
+  "$GAMEDIR/kotor" \
+  "$GAMEDIR/kotor-universal" \
+  "$GAMEDIR/run-extractor.sh" \
+  "$GAMEDIR/nxextract-runtime-env.sh" \
+  "$GAMEDIR/nxextract.py" \
+  "$GAMEDIR/nxextract-ui" \
+  2>/dev/null || true
+${ESUDO:-} chmod 666 "$CUR_TTY" /dev/uinput 2>/dev/null || true
+
 # ---------------------------------------------------------------- selecao de runtime
 # kotor-universal = ELF externo de baixa glibc (<= 2.30).
 # kotor           = build NextOS (glibc corrente), so quando a libc do host aguenta.

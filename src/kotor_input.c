@@ -69,7 +69,11 @@ static int pad_profile(SDL_JoystickID instance) {
       guid.data[8] == 0x01 && guid.data[9] == 0x00)
     cached_profile = PAD_TWIN;
   else if (guid.data[4] == 0x4b && guid.data[5] == 0x48 &&
-           guid.data[8] == 0x00 && guid.data[9] == 0x11)
+           guid.data[9] == 0x11 &&
+           (guid.data[8] == 0x00 || guid.data[8] == 0x01))
+    /* 0x1100 = GO-Super (R36S/ArkOS); 0x1101 = retrogame_joypad
+     * (muOS H700, ROCKNIX RG DS) — mesmo driver de kernel, mesma ordem
+     * de botoes/TRIGGER_HAPPY, so muda o product id. */
     cached_profile = PAD_GO;
   return cached_profile;
 }

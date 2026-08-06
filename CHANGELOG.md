@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.0.2
+
+Second round of tester fixes (muOS ran with clear audio/video on 1.0.1;
+ROCKNIX regressed to a permission error):
+
+- `run.sh` now restores the executable bits of every shipped binary and
+  script before launching (`chmod +x`): ZIPs extracted on Windows or FAT
+  media lose the mode bits and the ext4 ROM partition then refuses to run
+  the loader ("Permission denied", RG DS/ROCKNIX). Same lesson as
+  Stardew v1.1.5. Also unlocks `$CUR_TTY`/`/dev/uinput` like our other
+  published ports.
+- The pad normalizer now recognises the `retrogame_joypad` controller of
+  muOS H700 devices (RG40XX/RG35XX family) and ROCKNIX RG DS: same
+  kernel driver and button order as the R36S GO-Super pad, only the USB
+  product id differs (0x1101 vs 0x1100). This maps the face buttons,
+  shoulders, triggers and SELECT/START (TRIGGER_HAPPY) to the Android
+  layout the Aspyr engine expects — fixing "only d-pad and sticks work"
+  and restoring the SELECT+START save-safe exit on those devices.
+
 ## 1.0.1
 
 Launcher fixes for AArch64 firmwares (muOS RG40XX-H and ROCKNIX RG DS
