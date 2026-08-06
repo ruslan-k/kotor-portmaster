@@ -8,14 +8,6 @@
 
 Questions, device reports and help: **<https://discord.gg/DHfY62eDNN>**
 
-## Support this work
-
-- GitHub Sponsors: <https://github.com/sponsors/NextOs-Ports>
-- Ko-fi: <https://ko-fi.com/nextos>
-- PIX / LivePix: <https://livepix.gg/nextos>
-
----
-
 ## 🇬🇧 English
 
 The original Aspyr Android release of **Star Wars: Knights of the Old Republic**
