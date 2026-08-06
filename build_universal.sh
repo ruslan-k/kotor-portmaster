@@ -27,7 +27,7 @@ if [ ! -d "$REPO" ]; then
   [ -d "$HOSTSR" ] || { echo "sysroot armhf (headers SDL2/EGL/GLES) nao encontrado"; exit 1; }
   echo "sysroot headers: $HOSTSR"
   exec docker run --rm -v "$PWD":/repo -v "$HOSTSR":/sysroot:ro \
-       debian:buster bash /repo/build_buster_arkos.sh
+       debian:buster bash "/repo/$(basename "$0")" "$@"
 fi
 
 if ! command -v "$CC" >/dev/null 2>&1; then
@@ -41,6 +41,26 @@ fi
 
 echo "CC: $($CC --version | head -1)"
 cd "$REPO"
+
+# "input": rebuilda SO o normalizador de pad, mantendo o kotor-universal
+# aprovado byte-identico (regra do release 1.0.2).
+if [ "${1:-}" = "input" ]; then
+  STUB=$(mktemp -d); trap 'rm -rf "$STUB"' EXIT
+  $CC -march=armv7-a -mfpu=neon -mfloat-abi=hard -D_GNU_SOURCE \
+      -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
+      -O2 -fPIC -c src/kotor_input.c -o "$STUB/kotor_input.o"
+  $NM --undefined-only "$STUB/kotor_input.o" | awk '{print $NF}' | sort -u | \
+      grep -E '^SDL_' | sed 's/.*/void &(void){}/' > "$STUB/sdl.c"
+  $CC -shared -fPIC -nostdlib -Wl,-soname,libSDL2-2.0.so.0 \
+      "$STUB/sdl.c" -o "$STUB/libSDL2.so"
+  $CC -march=armv7-a -mfpu=neon -mfloat-abi=hard -D_GNU_SOURCE \
+      -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
+      -O2 -fPIC -shared -Wl,-soname,libkotor_input.so \
+      -o libkotor_input-universal.so src/kotor_input.c -L"$STUB" -ldl -lSDL2
+  MAXV=$($OD -T libkotor_input-universal.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
+  echo "BUSTER BUILD OK -> libkotor_input-universal.so (glibc max = $MAXV)"
+  exit 0
+fi
 
 SRCS="src/main.c src/imports.c src/so_util.c src/util.c src/error.c \
       src/pthr.c src/libc_shim.c src/softfp_shim.c src/opensles_shim.c src/jni_fake.c"

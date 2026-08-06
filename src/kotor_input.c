@@ -1,33 +1,56 @@
 /*
- * KOTOR controller normalization for the 0810:0001 Twin PS2/USB Gamepad.
+ * KOTOR controller normalization.
  *
  * The Android KOTOR binary consumes SDL_JOY* events directly and assumes the
- * standardized Android/Xbox order.  SDL_GAMECONTROLLERCONFIG alone cannot
- * change those raw joystick event indices, so this small LD_PRELOAD boundary
- * translates only the affected VID/PID before the events reach the game.
+ * standardized Android order (buttons: A=0 B=1 X=2 Y=3 BACK=4 GUIDE=5 START=6
+ * L3=7 R3=8 LB=9 RB=10 DPAD=11..14; axes: LX=0 LY=1 RX=2 RY=3 LT=4 RT=5).
+ * SDL_GAMECONTROLLERCONFIG alone cannot change raw joystick event indices, so
+ * this LD_PRELOAD boundary translates them before the events reach the game.
+ *
+ * v1.0.3: the physical layout is no longer guessed from VID/PID profiles.
+ * Every CFW ships the authoritative layout of its own pad (PortMaster
+ * get_controls -> SDL_GAMECONTROLLERCONFIG), so the translation table is
+ * built at runtime from SDL_GameControllerMappingForGUID().  The proven
+ * TWIN/GO static profiles remain as fallback for pads without a mapping.
  *
  * MIT license.
  */
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 typedef int (*sdl_poll_event_fn)(SDL_Event *);
 
-/* Perfis de pad que precisam de traducao. O jogo Android le SDL_JOY* cru, e
- * cada pad fisico entrega uma ordem de indices diferente. */
+/* Perfis estaticos de fallback (pads sem mapping no SDL). */
 enum pad_profile {
   PAD_NONE = 0,
-  PAD_TWIN,  /* 0810:0001 Twin PS2/USB (NextOS Mali-450) */
-  PAD_GO     /* 484b:1100 "GO-Super Gamepad" (R36S/R36T, odroidgo3-joypad) */
+  PAD_TWIN,   /* 0810:0001 Twin PS2/USB (NextOS Mali-450) */
+  PAD_GO,     /* 484b:1100/1101 GO-Super / retrogame_joypad */
+  PAD_DYNAMIC /* tabela montada do mapping do proprio CFW */
+};
+
+#define DYN_MAX_BUTTONS 32
+#define DYN_MAX_AXES    16
+#define OUT_NONE 0xFF
+
+struct dyn_map {
+  Uint8 button_out[DYN_MAX_BUTTONS];      /* botao fisico -> botao Android */
+  Uint8 button_trigger_axis[DYN_MAX_BUTTONS]; /* botao fisico -> eixo 4/5 */
+  Uint8 axis_out[DYN_MAX_AXES];           /* eixo fisico -> eixo Android */
+  Uint8 hat_dir_button[4];                /* up/down/left/right -> botao */
+  int has_hat_dpad;
+  int back_button;                        /* fisicos, p/ SELECT+START exit */
+  int start_button;
 };
 
 static sdl_poll_event_fn real_SDL_PollEvent;
 static SDL_JoystickID cached_instance = -1;
 static int cached_profile;
+static struct dyn_map dyn;
 static SDL_JoystickID hat_instance = -1;
 static Uint8 hat_state;
 static SDL_Event queued_hat_events[8];
@@ -44,6 +67,143 @@ static int remap_enabled(void) {
   const char *value = getenv("KOTOR_INPUT_REMAP");
   return !value || strcmp(value, "0") != 0;
 }
+
+static int dynamic_enabled(void) {
+  const char *value = getenv("KOTOR_INPUT_DYNAMIC");
+  return !value || strcmp(value, "0") != 0;
+}
+
+/* ------------------------------------------------------------------ dynamic */
+
+static const struct {
+  const char *key;
+  Uint8 android_button;
+} button_keys[] = {
+    {"a", SDL_CONTROLLER_BUTTON_A},
+    {"b", SDL_CONTROLLER_BUTTON_B},
+    {"x", SDL_CONTROLLER_BUTTON_X},
+    {"y", SDL_CONTROLLER_BUTTON_Y},
+    {"back", SDL_CONTROLLER_BUTTON_BACK},
+    {"guide", SDL_CONTROLLER_BUTTON_GUIDE},
+    {"start", SDL_CONTROLLER_BUTTON_START},
+    {"leftstick", SDL_CONTROLLER_BUTTON_LEFTSTICK},
+    {"rightstick", SDL_CONTROLLER_BUTTON_RIGHTSTICK},
+    {"leftshoulder", SDL_CONTROLLER_BUTTON_LEFTSHOULDER},
+    {"rightshoulder", SDL_CONTROLLER_BUTTON_RIGHTSHOULDER},
+    {"dpup", SDL_CONTROLLER_BUTTON_DPAD_UP},
+    {"dpdown", SDL_CONTROLLER_BUTTON_DPAD_DOWN},
+    {"dpleft", SDL_CONTROLLER_BUTTON_DPAD_LEFT},
+    {"dpright", SDL_CONTROLLER_BUTTON_DPAD_RIGHT},
+};
+
+static const struct {
+  const char *key;
+  Uint8 android_axis;
+} axis_keys[] = {
+    {"leftx", 0}, {"lefty", 1}, {"rightx", 2}, {"righty", 3},
+    {"lefttrigger", 4}, {"righttrigger", 5},
+};
+
+static int hat_mask_to_dir(int mask) {
+  switch (mask) {
+    case SDL_HAT_UP: return 0;
+    case SDL_HAT_DOWN: return 1;
+    case SDL_HAT_LEFT: return 2;
+    case SDL_HAT_RIGHT: return 3;
+    default: return -1;
+  }
+}
+
+/* Um campo "chave:valor" do mapping. valor: bN, hH.M, aN, +aN, -aN, aN~ */
+static void dyn_apply_field(struct dyn_map *map, const char *key,
+                            size_t key_len, const char *value) {
+  char clean[16];
+  size_t n = 0;
+  const char *v = value;
+  if (*v == '+' || *v == '-') v++;
+  while (*v && *v != ',' && n + 1 < sizeof(clean)) clean[n++] = *v++;
+  clean[n] = '\0';
+  if (n && clean[n - 1] == '~') clean[n - 1] = '\0';
+  if (!clean[0]) return;
+
+  for (unsigned i = 0; i < SDL_arraysize(button_keys); ++i) {
+    if (strlen(button_keys[i].key) != key_len ||
+        strncmp(button_keys[i].key, key, key_len) != 0)
+      continue;
+    const Uint8 out = button_keys[i].android_button;
+    if (clean[0] == 'b') {
+      const int phys = atoi(clean + 1);
+      if (phys >= 0 && phys < DYN_MAX_BUTTONS) {
+        map->button_out[phys] = out;
+        if (out == SDL_CONTROLLER_BUTTON_BACK) map->back_button = phys;
+        if (out == SDL_CONTROLLER_BUTTON_START) map->start_button = phys;
+      }
+    } else if (clean[0] == 'h') {
+      const char *dot = strchr(clean, '.');
+      if (dot) {
+        const int dir = hat_mask_to_dir(atoi(dot + 1));
+        if (dir >= 0) {
+          map->hat_dir_button[dir] = out;
+          map->has_hat_dpad = 1;
+        }
+      }
+    } else {
+      fprintf(stderr, "kotor_input: unsupported binding %.*s:%s\n",
+              (int)key_len, key, clean);
+    }
+    return;
+  }
+
+  for (unsigned i = 0; i < SDL_arraysize(axis_keys); ++i) {
+    if (strlen(axis_keys[i].key) != key_len ||
+        strncmp(axis_keys[i].key, key, key_len) != 0)
+      continue;
+    const Uint8 out = axis_keys[i].android_axis;
+    if (clean[0] == 'a') {
+      const int phys = atoi(clean + 1);
+      if (phys >= 0 && phys < DYN_MAX_AXES)
+        map->axis_out[phys] = out;
+    } else if (clean[0] == 'b' && (out == 4 || out == 5)) {
+      const int phys = atoi(clean + 1);
+      if (phys >= 0 && phys < DYN_MAX_BUTTONS)
+        map->button_trigger_axis[phys] = out;
+    }
+    return;
+  }
+}
+
+/* Monta a tabela a partir do mapping SDL ("guid,nome,chave:valor,..."). */
+static int dyn_build(struct dyn_map *map, const char *mapping) {
+  memset(map, OUT_NONE, sizeof(*map));
+  map->has_hat_dpad = 0;
+  map->back_button = -1;
+  map->start_button = -1;
+
+  const char *cursor = strchr(mapping, ',');       /* pula guid */
+  if (cursor) cursor = strchr(cursor + 1, ',');    /* pula nome */
+  if (!cursor) return 0;
+  cursor++;
+
+  int fields = 0;
+  while (*cursor) {
+    const char *colon = strchr(cursor, ':');
+    const char *comma = strchr(cursor, ',');
+    if (!colon || (comma && colon > comma)) {
+      if (!comma) break;
+      cursor = comma + 1;
+      continue;
+    }
+    if (strncmp(cursor, "platform", (size_t)(colon - cursor)) != 0) {
+      dyn_apply_field(map, cursor, (size_t)(colon - cursor), colon + 1);
+      fields++;
+    }
+    if (!comma) break;
+    cursor = comma + 1;
+  }
+  return fields > 0;
+}
+
+/* ------------------------------------------------------------------ profile */
 
 static int pad_profile(SDL_JoystickID instance) {
   const char *forced = getenv("KOTOR_INPUT_REMAP");
@@ -63,6 +223,33 @@ static int pad_profile(SDL_JoystickID instance) {
     return PAD_NONE;
 
   const SDL_JoystickGUID guid = SDL_JoystickGetGUID(joystick);
+  char guid_str[64] = "?";
+  SDL_JoystickGetGUIDString(guid, guid_str, sizeof(guid_str));
+  const char *name = SDL_JoystickName(joystick);
+
+  /* O jogo so inicializa o subsistema de joystick; o de gamecontroller e
+   * quem carrega os mappings do ambiente. Refcounted: seguro repetir. */
+  if (dynamic_enabled()) {
+    static int gc_ready = -1;
+    if (gc_ready == -1)
+      gc_ready = SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0;
+    char *mapping = SDL_GameControllerMappingForGUID(guid);
+    if (mapping) {
+      if (dyn_build(&dyn, mapping)) {
+        cached_profile = PAD_DYNAMIC;
+        fprintf(stderr,
+                "kotor_input: %s (%s) -> dynamic mapping"
+                " (hat_dpad=%d back=b%d start=b%d)\n",
+                name ? name : "?", guid_str, dyn.has_hat_dpad,
+                dyn.back_button, dyn.start_button);
+        fprintf(stderr, "kotor_input: mapping = %s\n", mapping);
+      }
+      SDL_free(mapping);
+      if (cached_profile == PAD_DYNAMIC)
+        return cached_profile;
+    }
+  }
+
   /* GUID do SDL no Linux: vendor em 4..5 e product em 8..9, little-endian.
    * Os quatro primeiros bytes variam entre builds do SDL e nao servem. */
   if (guid.data[4] == 0x10 && guid.data[5] == 0x08 &&
@@ -71,15 +258,26 @@ static int pad_profile(SDL_JoystickID instance) {
   else if (guid.data[4] == 0x4b && guid.data[5] == 0x48 &&
            guid.data[9] == 0x11 &&
            (guid.data[8] == 0x00 || guid.data[8] == 0x01))
-    /* 0x1100 = GO-Super (R36S/ArkOS); 0x1101 = retrogame_joypad
-     * (muOS H700, ROCKNIX RG DS) — mesmo driver de kernel, mesma ordem
-     * de botoes/TRIGGER_HAPPY, so muda o product id. */
     cached_profile = PAD_GO;
+  fprintf(stderr, "kotor_input: %s (%s) -> fallback profile %d\n",
+          name ? name : "?", guid_str, cached_profile);
   return cached_profile;
 }
 
-static int is_0810_0001(SDL_JoystickID instance) {
-  return pad_profile(instance) == PAD_TWIN;
+static int hat_needs_translation(SDL_JoystickID instance) {
+  const int profile = pad_profile(instance);
+  if (profile == PAD_TWIN)
+    return 1;
+  return profile == PAD_DYNAMIC && dyn.has_hat_dpad;
+}
+
+static Uint8 hat_dir_output(int profile, int dir) {
+  static const Uint8 defaults[4] = {
+      SDL_CONTROLLER_BUTTON_DPAD_UP, SDL_CONTROLLER_BUTTON_DPAD_DOWN,
+      SDL_CONTROLLER_BUTTON_DPAD_LEFT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT};
+  if (profile == PAD_DYNAMIC && dyn.hat_dir_button[dir] != OUT_NONE)
+    return dyn.hat_dir_button[dir];
+  return defaults[dir];
 }
 
 static Uint8 normalized_button(Uint8 physical) {
@@ -165,23 +363,18 @@ static void queue_hat_button(const SDL_JoyHatEvent *source, Uint8 button,
 
 static int translate_hat_event(SDL_Event *event) {
   if (event->type != SDL_JOYHATMOTION ||
-      !is_0810_0001(event->jhat.which))
+      !hat_needs_translation(event->jhat.which))
     return 0;
+
+  const int profile = pad_profile(event->jhat.which);
 
   if (hat_instance != event->jhat.which) {
     hat_instance = event->jhat.which;
     hat_state = SDL_HAT_CENTERED;
   }
 
-  static const struct {
-    Uint8 mask;
-    Uint8 android_button;
-  } directions[] = {
-      {SDL_HAT_UP, SDL_CONTROLLER_BUTTON_DPAD_UP},
-      {SDL_HAT_DOWN, SDL_CONTROLLER_BUTTON_DPAD_DOWN},
-      {SDL_HAT_LEFT, SDL_CONTROLLER_BUTTON_DPAD_LEFT},
-      {SDL_HAT_RIGHT, SDL_CONTROLLER_BUTTON_DPAD_RIGHT},
-  };
+  static const Uint8 direction_masks[4] = {SDL_HAT_UP, SDL_HAT_DOWN,
+                                           SDL_HAT_LEFT, SDL_HAT_RIGHT};
 
   const Uint8 old_state = hat_state;
   const Uint8 new_state = event->jhat.value;
@@ -189,16 +382,16 @@ static int translate_hat_event(SDL_Event *event) {
 
   /* Release old directions before pressing new ones so diagonals and direct
    * up<->down transitions have the same ordering as Android gamepads. */
-  for (unsigned i = 0; i < SDL_arraysize(directions); ++i) {
-    if ((old_state & directions[i].mask) &&
-        !(new_state & directions[i].mask))
-      queue_hat_button(&event->jhat, directions[i].android_button,
+  for (int dir = 0; dir < 4; ++dir) {
+    if ((old_state & direction_masks[dir]) &&
+        !(new_state & direction_masks[dir]))
+      queue_hat_button(&event->jhat, hat_dir_output(profile, dir),
                        SDL_JOYBUTTONUP);
   }
-  for (unsigned i = 0; i < SDL_arraysize(directions); ++i) {
-    if (!(old_state & directions[i].mask) &&
-        (new_state & directions[i].mask))
-      queue_hat_button(&event->jhat, directions[i].android_button,
+  for (int dir = 0; dir < 4; ++dir) {
+    if (!(old_state & direction_masks[dir]) &&
+        (new_state & direction_masks[dir]))
+      queue_hat_button(&event->jhat, hat_dir_output(profile, dir),
                        SDL_JOYBUTTONDOWN);
   }
 
@@ -322,24 +515,38 @@ static void normalize_event(SDL_Event *event) {
   if (event->type == SDL_JOYAXISMOTION) {
     /* TWIN: a2/a3 sao right-Y/right-X e o KOTOR Android espera X/Y.
      * GO: o firmware ja declara leftx:a0 lefty:a1 rightx:a2 righty:a3,
-     * que e exatamente a ordem do Android -> nao mexer. */
+     * que e exatamente a ordem do Android -> nao mexer.
+     * DYNAMIC: segue o mapping do CFW; eixo sem binding passa intacto. */
     if (profile == PAD_TWIN) {
       if (event->jaxis.axis == 2)
         event->jaxis.axis = 3;
       else if (event->jaxis.axis == 3)
         event->jaxis.axis = 2;
+    } else if (profile == PAD_DYNAMIC &&
+               event->jaxis.axis < DYN_MAX_AXES &&
+               dyn.axis_out[event->jaxis.axis] != OUT_NONE) {
+      event->jaxis.axis = dyn.axis_out[event->jaxis.axis];
     }
     return;
   }
 
   const Uint8 physical = event->jbutton.button;
   const Uint8 pressed = event->type == SDL_JOYBUTTONDOWN;
-  const Uint8 back_physical = profile == PAD_GO ? 12 : 8;
-  const Uint8 start_physical = profile == PAD_GO ? 13 : 9;
+  int back_physical, start_physical;
+  if (profile == PAD_DYNAMIC) {
+    back_physical = dyn.back_button;
+    start_physical = dyn.start_button;
+  } else if (profile == PAD_GO) {
+    back_physical = 12;
+    start_physical = 13;
+  } else {
+    back_physical = 8;
+    start_physical = 9;
+  }
 
-  if (physical == back_physical)
+  if (back_physical >= 0 && physical == back_physical)
     back_down = pressed;
-  else if (physical == start_physical)
+  else if (start_physical >= 0 && physical == start_physical)
     start_down = pressed;
 
   if (pressed && back_down && start_down) {
@@ -350,8 +557,20 @@ static void normalize_event(SDL_Event *event) {
     return;
   }
 
-  /* Os dois pads expoem L2/R2 como botao; o caminho SDL do Android que o
-   * KOTOR usa expoe como eixo de gatilho 4/5. */
+  /* L2/R2 como botao fisico viram o eixo de gatilho 4/5 que o caminho SDL
+   * do Android expoe para o KOTOR. */
+  if (profile == PAD_DYNAMIC) {
+    if (physical < DYN_MAX_BUTTONS &&
+        dyn.button_trigger_axis[physical] != OUT_NONE) {
+      button_to_trigger_axis(event, dyn.button_trigger_axis[physical]);
+      return;
+    }
+    event->jbutton.button =
+        physical < DYN_MAX_BUTTONS ? dyn.button_out[physical]
+                                   : SDL_CONTROLLER_BUTTON_INVALID;
+    return;
+  }
+
   if (profile == PAD_GO) {
     if (physical == 6 || physical == 7) {
       button_to_trigger_axis(event, physical == 6 ? 4 : 5);

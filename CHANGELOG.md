@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.3
+
+Controller rework after the 1.0.2 field reports (muOS RG40XX-H: face and
+shoulder buttons still dead; ROCKNIX RG DS: buttons fine but d-pad dead;
+neither device could exit the game):
+
+- The pad normalizer no longer guesses the physical layout from VID/PID
+  profiles. `retrogame_joypad` is configured per firmware, so the same
+  USB id ships different button orders (and a HAT d-pad) on different
+  CFWs — the 1.0.2 assumption was wrong. The normalizer now builds its
+  translation table at runtime from the controller mapping the firmware
+  itself provides (PortMaster `get_controls` →
+  `SDL_GAMECONTROLLERCONFIG`): face buttons, shoulders, triggers
+  (button- or axis-based), analog axes, HAT d-pad and the real
+  SELECT/START pair for the save-safe exit combo. The proven Twin
+  PS2/USB and GO-Super static profiles remain as fallback for pads
+  without a mapping, and `KOTOR_INPUT_DYNAMIC=0` restores the previous
+  behavior.
+- `run.sh` and the normalizer now log the mapping in `debug.log`
+  (`cfw pad mapping: ...` / `kotor_input: ...`), so tester logs show
+  exactly how the pad was translated.
+
 ## 1.0.2
 
 Second round of tester fixes (muOS ran with clear audio/video on 1.0.1;

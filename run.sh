@@ -38,6 +38,8 @@ if [ -n "$controlfolder" ]; then
     *) [ -f "$controlfolder/mod_${CFW_NAME}.txt" ] && source "$controlfolder/mod_${CFW_NAME}.txt" 2>/dev/null ;;
   esac
   command -v get_controls >/dev/null 2>&1 && get_controls
+  # diagnostico: e deste mapping que o normalizador monta a traducao do pad
+  echo "cfw pad mapping: ${sdl_controllerconfig:-none}"
 fi
 
 fail() {
