@@ -39,7 +39,7 @@ done
 
 # Nunca falhar mudo: o frontend descarta stderr. Grava log ao lado de si (ou no
 # primeiro lugar gravavel) e mostra na tela quando houver TTY.
-MSG="$PORT_TITLE: ports/$PORT_ID/run.sh nao encontrado. Caminhos tentados:$TRIED"
+MSG="$PORT_TITLE: ports/$PORT_ID/run.sh not found. Paths tried:$TRIED"
 for d in "$SCRIPT_DIR" "$SCRIPT_DIR/$PORT_ID" /roms/ports /tmp .; do
   [ -n "$d" ] && [ -d "$d" ] && [ -w "$d" ] || continue
   printf '%s\n' "$MSG" > "$d/$PORT_ID-launcher-error.log" 2>/dev/null && break

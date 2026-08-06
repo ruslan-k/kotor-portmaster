@@ -37,7 +37,7 @@ if [ -n "$controlfolder" ]; then
 fi
 
 fail() {
-  echo "ERRO: $*"
+  echo "ERROR: $*"
   [ -n "$CUR_TTY" ] && echo "KOTOR: $*" > "$CUR_TTY" 2>/dev/null
   exit 1
 }
@@ -55,7 +55,7 @@ elif [ -f "$GAMEDIR/kotor-universal" ]; then
 elif [ -f "$GAMEDIR/kotor" ]; then
   BIN="$GAMEDIR/kotor"
 fi
-[ -n "$BIN" ] || fail "nenhum runtime do KOTOR encontrado"
+[ -n "$BIN" ] || fail "no KOTOR runtime found"
 echo "runtime: $(basename "$BIN")  (glibc host ${libc_ver:-?})"
 
 INPUT_LIB=""
@@ -67,16 +67,16 @@ done
 LOCKDIR="$GAMEDIR/.lock"
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$GAMEDIR/.lockfile"
-  flock -n 9 || fail "outra instancia do KOTOR ja esta rodando"
+  flock -n 9 || fail "another KOTOR instance is already running"
 else
   if ! mkdir "$LOCKDIR" 2>/dev/null; then
     owner=$(cat "$LOCKDIR/owner" 2>/dev/null)
     opid=${owner%% *}; ost=${owner#* }
     cur=$(awk '{print $22}' "/proc/$opid/stat" 2>/dev/null)
     if [ -n "$opid" ] && [ "$cur" = "$ost" ]; then
-      fail "outra instancia do KOTOR ja esta rodando (pid $opid)"
+      fail "another KOTOR instance is already running (pid $opid)"
     fi
-    rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" 2>/dev/null || fail "nao consegui travar"
+    rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" 2>/dev/null || fail "could not acquire the instance lock"
   fi
   echo "$$ $(awk '{print $22}' "/proc/$$/stat" 2>/dev/null)" > "$LOCKDIR/owner"
   trap 'rm -rf "$LOCKDIR"' EXIT
@@ -97,14 +97,14 @@ old_pids() {
 }
 stale=$(old_pids)
 if [ -n "$stale" ]; then
-  echo "instancia anterior: $stale"
+  echo "previous instance: $stale"
   kill -TERM $stale 2>/dev/null
   for _ in 1 2 3 4 5 6 7 8; do
     sleep 1; [ -z "$(old_pids)" ] && break
   done
   stale=$(old_pids)
   [ -n "$stale" ] && { kill -KILL $stale 2>/dev/null; sleep 1; }
-  [ -n "$(old_pids)" ] && fail "instancia anterior nao encerrou"
+  [ -n "$(old_pids)" ] && fail "previous instance did not terminate"
 fi
 
 # ---------------------------------------------------------------- NXExtract (BYO-data)
@@ -117,7 +117,7 @@ if [ -f "$GAMEDIR/run-extractor.sh" ] && [ -f "$GAMEDIR/extractor.json" ]; then
     bash "$GAMEDIR/run-extractor.sh" || {
       st=$?
       command -v pm_finish >/dev/null 2>&1 && pm_finish
-      fail "instalacao dos dados nao concluida (status $st)"
+      fail "game data installation did not complete (status $st)"
     }
 fi
 
@@ -127,7 +127,7 @@ fi
 for f in libKOTOR.so libandroid_port.so libfmod.so libfreetype.so \
          libhidapi.so libLzmaLib.so libminiz.so main.obb patch.obb \
          assets/kotor.vert; do
-  [ -f "$GAMEDIR/$f" ] || fail "arquivo obrigatorio ausente: $f (instale os dados pelo APK do jogo)"
+  [ -f "$GAMEDIR/$f" ] || fail "required file missing: $f (install the game data from your APK first)"
 done
 
 # ---------------------------------------------------------------- ambiente do jogo

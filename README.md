@@ -2,6 +2,18 @@
 
 **🌐 Language / Idioma:** [🇬🇧 English](#-english) · [🇧🇷 Português](#-português)
 
+![KOTOR title screen on NextOS Mali-450, 1280x720](screenshots/mali450-title-1280x720.png)
+
+## Community
+
+Questions, device reports and help: **<https://discord.gg/DHfY62eDNN>**
+
+## Support this work
+
+- GitHub Sponsors: <https://github.com/sponsors/NextOs-Ports>
+- Ko-fi: <https://ko-fi.com/nextos>
+- PIX / LivePix: <https://livepix.gg/nextos>
+
 ---
 
 ## 🇬🇧 English
