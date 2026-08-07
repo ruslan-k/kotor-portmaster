@@ -13,14 +13,41 @@
  * built at runtime from SDL_GameControllerMappingForGUID().  The proven
  * TWIN/GO static profiles remain as fallback for pads without a mapping.
  *
+ * v1.0.4: three rules imported from ports that already solved this.
+ *
+ * 1. A physical button with no binding MUST NOT reach the game.  The proven
+ *    reference is ports/asm2_127 (TASM2): it consumes the SDL_GameController
+ *    API, where an unbound button simply never produces an event.  We consume
+ *    raw SDL_JOY* (the Aspyr binary demands it), so the same guarantee has to
+ *    be enforced here -- previously an unbound button was forwarded with
+ *    button = OUT_NONE (0xFF), i.e. a garbage index into the game's tables.
+ *    On a pad whose hotkey emits two codes (e.g. BTN_TL2 + KEY_GOTO, both
+ *    enumerated by SDL because KEY_GOTO falls inside [BTN_JOYSTICK, KEY_MAX)),
+ *    that is two garbage events per press.
+ * 2. `guide:` is never honoured, and a physical button already claimed by one
+ *    key is never re-claimed by a later one.  CFW mapping generators translate
+ *    an es_input.cfg where `hotkeyenable` shares a button with another
+ *    function into two bindings on the same bN; since the mapping is written
+ *    in alphabetical order, the later key silently wins.  (Lesson from the
+ *    Minecraft Bedrock fix, 2026-07-20: dropping `guide:` was what restored
+ *    the exit combo.)
+ * 3. SELECT+START is also read straight from evdev, so the exit combo survives
+ *    a mapping that has no back/start at all -- SDL computes a GUID with a CRC
+ *    field that often fails to match the gamecontrollerdb line, and the
+ *    automatic mapping it falls back to declares only a0-a3/b0-b11.  Port of
+ *    ports/geometrydash/src/pad_evdev.c (originally from ports/chrono), which
+ *    also covers BTN_TRIGGER_HAPPY1..4.
+ *
  * MIT license.
  */
 #include <SDL2/SDL.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <linux/input.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 typedef int (*sdl_poll_event_fn)(SDL_Event *);
@@ -66,6 +93,98 @@ static Uint8 start_down;
 static int remap_enabled(void) {
   const char *value = getenv("KOTOR_INPUT_REMAP");
   return !value || strcmp(value, "0") != 0;
+}
+
+/* ------------------------------------------------------------------- evdev */
+/* Port of ports/geometrydash/src/pad_evdev.c (from ports/chrono, measured on
+ * the R36S/ArkOS).  SELECT/START also arrive as BTN_TRIGGER_HAPPY1/2 on the
+ * RG351/GO-Super family, which is exactly what SDL's automatic mapping drops.
+ * Reading the kernel codes works on ANY pad and hardcodes no button index. */
+
+/* BTN_* on new headers, KEY_* on old ones; the codes are stable kernel ABI. */
+#define PAD_KEY_TRIGGER_HAPPY1 0x2c0 /* SELECT on these handhelds */
+#define PAD_KEY_TRIGGER_HAPPY2 0x2c1 /* START */
+
+#define EVDEV_MAX_DEVICES 8
+
+static int evdev_fd[EVDEV_MAX_DEVICES];
+static int evdev_count = -1;
+static Uint8 evdev_select, evdev_start;
+
+#define EVDEV_BIT_SET(bits, code)                                             \
+  ((bits[(code) / (8 * sizeof(unsigned long))] >>                             \
+    ((code) % (8 * sizeof(unsigned long)))) & 1UL)
+
+static int evdev_is_gamepad(int fd) {
+  /* The bitmap size is the READER's (our process' unsigned long). */
+  unsigned long keys[(KEY_MAX / (8 * sizeof(unsigned long))) + 1];
+  memset(keys, 0, sizeof keys);
+  if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys) < 0)
+    return 0;
+  return EVDEV_BIT_SET(keys, BTN_SOUTH) || EVDEV_BIT_SET(keys, BTN_A) ||
+         EVDEV_BIT_SET(keys, PAD_KEY_TRIGGER_HAPPY1);
+}
+
+static void evdev_open(void) {
+  if (evdev_count >= 0)
+    return;
+  evdev_count = 0;
+  const char *value = getenv("KOTOR_INPUT_EVDEV");
+  if (value && strcmp(value, "0") == 0) {
+    fprintf(stderr, "kotor_input: evdev exit chord disabled by env\n");
+    return;
+  }
+  for (int index = 0; index < 32 && evdev_count < EVDEV_MAX_DEVICES; ++index) {
+    char path[64];
+    snprintf(path, sizeof path, "/dev/input/event%d", index);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+      continue;
+    if (!evdev_is_gamepad(fd)) {
+      close(fd);
+      continue;
+    }
+    char name[128] = "?";
+    (void)ioctl(fd, EVIOCGNAME(sizeof name), name);
+    fprintf(stderr, "kotor_input: evdev %s (%s) -- SELECT+START also read here\n",
+            path, name);
+    evdev_fd[evdev_count++] = fd;
+  }
+  if (!evdev_count)
+    fprintf(stderr, "kotor_input: no evdev pad readable; exit chord relies on"
+                    " the SDL mapping alone\n");
+}
+
+/*
+ * Returns 1 while both are held. Never blocks: every fd is non-blocking.
+ *
+ * ONLY consulted when the SDL mapping failed to declare back/start.  The
+ * reference ports OR the two paths unconditionally, which is safe on the pads
+ * they were measured on; it is NOT safe in general.  Measured counter-example
+ * (RG34XX-SP / Knulli): that driver reports the physical LT as BTN_SELECT and
+ * the physical RT as BTN_START, so an unconditional OR would turn "both
+ * triggers" -- an ordinary KOTOR input -- into "quit the game".  When the
+ * mapping is complete the SDL path is already authoritative and evdev is not
+ * read at all.
+ */
+static int evdev_exit_chord(void) {
+  evdev_open();
+  for (int i = 0; i < evdev_count; ++i) {
+    struct input_event event;
+    while (read(evdev_fd[i], &event, sizeof event) == (ssize_t)sizeof event) {
+      if (event.type != EV_KEY)
+        continue;
+      const Uint8 down = event.value != 0; /* 1 press, 2 autorepeat */
+      switch (event.code) {
+        case BTN_SELECT:
+        case PAD_KEY_TRIGGER_HAPPY1: evdev_select = down; break;
+        case BTN_START:
+        case PAD_KEY_TRIGGER_HAPPY2: evdev_start = down; break;
+        default: break;
+      }
+    }
+  }
+  return evdev_select && evdev_start;
 }
 
 static int dynamic_enabled(void) {
@@ -131,9 +250,26 @@ static void dyn_apply_field(struct dyn_map *map, const char *key,
         strncmp(button_keys[i].key, key, key_len) != 0)
       continue;
     const Uint8 out = button_keys[i].android_button;
+    /* `guide` is the CFW hotkey wearing a costume: generators translate an
+     * es_input.cfg whose `hotkeyenable` shares a button with another function
+     * into guide:bN plus that other binding on the SAME bN.  KOTOR has no use
+     * for GUIDE, and honouring it is what ate the exit combo in the Minecraft
+     * Bedrock case (2026-07-20).  Never bind it. */
+    if (out == SDL_CONTROLLER_BUTTON_GUIDE)
+      return;
     if (clean[0] == 'b') {
       const int phys = atoi(clean + 1);
       if (phys >= 0 && phys < DYN_MAX_BUTTONS) {
+        /* First key to claim a physical button keeps it.  The mapping is
+         * written in alphabetical order, so without this a duplicate lets the
+         * later key (e.g. `start`) silently steal a button already bound. */
+        if (map->button_out[phys] != OUT_NONE ||
+            map->button_trigger_axis[phys] != OUT_NONE) {
+          fprintf(stderr,
+                  "kotor_input: b%d already bound; ignoring %.*s\n",
+                  phys, (int)key_len, key);
+          return;
+        }
         map->button_out[phys] = out;
         if (out == SDL_CONTROLLER_BUTTON_BACK) map->back_button = phys;
         if (out == SDL_CONTROLLER_BUTTON_START) map->start_button = phys;
@@ -165,8 +301,17 @@ static void dyn_apply_field(struct dyn_map *map, const char *key,
         map->axis_out[phys] = out;
     } else if (clean[0] == 'b' && (out == 4 || out == 5)) {
       const int phys = atoi(clean + 1);
-      if (phys >= 0 && phys < DYN_MAX_BUTTONS)
+      /* same first-wins rule as the button path, across BOTH tables */
+      if (phys >= 0 && phys < DYN_MAX_BUTTONS) {
+        if (map->button_out[phys] != OUT_NONE ||
+            map->button_trigger_axis[phys] != OUT_NONE) {
+          fprintf(stderr,
+                  "kotor_input: b%d already bound; ignoring %.*s\n",
+                  phys, (int)key_len, key);
+          return;
+        }
         map->button_trigger_axis[phys] = out;
+      }
     }
     return;
   }
@@ -264,6 +409,23 @@ static int pad_profile(SDL_JoystickID instance) {
   return cached_profile;
 }
 
+/*
+ * The SDL path owns the exit chord whenever the mapping actually declares both
+ * ends of it.  It is only when the mapping is incomplete -- SDL's automatic
+ * fallback declares a0-a3/b0-b11 and no back/start, the case measured on the
+ * R36S -- that evdev has to fill in.  cached_profile is only meaningful after
+ * the first pad event, so before that we stay off.
+ */
+static int exit_chord_needs_evdev(void) {
+  if (!remap_enabled())
+    return 0;
+  if (cached_instance < 0)
+    return 0;
+  if (cached_profile == PAD_DYNAMIC)
+    return dyn.back_button < 0 || dyn.start_button < 0;
+  return cached_profile == PAD_NONE;
+}
+
 static int hat_needs_translation(SDL_JoystickID instance) {
   const int profile = pad_profile(instance);
   if (profile == PAD_TWIN)
@@ -278,6 +440,12 @@ static Uint8 hat_dir_output(int profile, int dir) {
   if (profile == PAD_DYNAMIC && dyn.hat_dir_button[dir] != OUT_NONE)
     return dyn.hat_dir_button[dir];
   return defaults[dir];
+}
+
+/* The only indices the Aspyr/Android SDL path understands. Anything else is a
+ * garbage index into the game's own tables and must never be delivered. */
+static int android_button_valid(Uint8 button) {
+  return button <= SDL_CONTROLLER_BUTTON_DPAD_RIGHT;
 }
 
 static Uint8 normalized_button(Uint8 physical) {
@@ -496,9 +664,10 @@ static int poll_injected_event(SDL_Event *event) {
   return 1;
 }
 
-static void normalize_event(SDL_Event *event) {
+/* Returns 1 to deliver the event, 0 to drop it (see rule 1 in the header). */
+static int normalize_event(SDL_Event *event) {
   if (translate_hat_event(event))
-    return;
+    return 1;
 
   int profile;
   if (event->type == SDL_JOYAXISMOTION)
@@ -507,10 +676,10 @@ static void normalize_event(SDL_Event *event) {
            event->type == SDL_JOYBUTTONUP)
     profile = pad_profile(event->jbutton.which);
   else
-    return;
+    return 1;
 
   if (profile == PAD_NONE)
-    return;
+    return 1;
 
   if (event->type == SDL_JOYAXISMOTION) {
     /* TWIN: a2/a3 sao right-Y/right-X e o KOTOR Android espera X/Y.
@@ -527,7 +696,7 @@ static void normalize_event(SDL_Event *event) {
                dyn.axis_out[event->jaxis.axis] != OUT_NONE) {
       event->jaxis.axis = dyn.axis_out[event->jaxis.axis];
     }
-    return;
+    return 1;
   }
 
   const Uint8 physical = event->jbutton.button;
@@ -554,7 +723,7 @@ static void normalize_event(SDL_Event *event) {
     event->type = SDL_QUIT;
     back_down = 0;
     start_down = 0;
-    return;
+    return 1;
   }
 
   /* L2/R2 como botao fisico viram o eixo de gatilho 4/5 que o caminho SDL
@@ -563,29 +732,43 @@ static void normalize_event(SDL_Event *event) {
     if (physical < DYN_MAX_BUTTONS &&
         dyn.button_trigger_axis[physical] != OUT_NONE) {
       button_to_trigger_axis(event, dyn.button_trigger_axis[physical]);
-      return;
+      return 1;
     }
-    event->jbutton.button =
-        physical < DYN_MAX_BUTTONS ? dyn.button_out[physical]
-                                   : SDL_CONTROLLER_BUTTON_INVALID;
-    return;
+    const Uint8 out = physical < DYN_MAX_BUTTONS ? dyn.button_out[physical]
+                                                 : OUT_NONE;
+    if (!android_button_valid(out)) {
+      static unsigned dropped;
+      if (dropped++ < 16)
+        fprintf(stderr, "kotor_input: b%u has no binding; event dropped\n",
+                physical);
+      return 0;
+    }
+    event->jbutton.button = out;
+    return 1;
   }
 
   if (profile == PAD_GO) {
     if (physical == 6 || physical == 7) {
       button_to_trigger_axis(event, physical == 6 ? 4 : 5);
-      return;
+      return 1;
     }
-    event->jbutton.button = go_normalized_button(physical);
-    return;
+    const Uint8 out = go_normalized_button(physical);
+    if (!android_button_valid(out))
+      return 0;
+    event->jbutton.button = out;
+    return 1;
   }
 
   if (physical == 4 || physical == 5) {
     button_to_trigger_axis(event, physical);
-    return;
+    return 1;
   }
 
-  event->jbutton.button = normalized_button(physical);
+  const Uint8 out = normalized_button(physical);
+  if (!android_button_valid(out))
+    return 0;
+  event->jbutton.button = out;
+  return 1;
 }
 
 int SDL_PollEvent(SDL_Event *event) {
@@ -606,8 +789,23 @@ int SDL_PollEvent(SDL_Event *event) {
     return 1;
   }
 
-  const int result = real_SDL_PollEvent(event);
-  if (result && event)
-    normalize_event(event);
-  return result;
+  /* Exit chord from evdev, ONLY while the SDL mapping cannot provide it.
+   * See the comment on evdev_exit_chord() for why this is not an
+   * unconditional OR. */
+  if (event && exit_chord_needs_evdev() && evdev_exit_chord()) {
+    memset(event, 0, sizeof(*event));
+    event->type = SDL_QUIT;
+    fprintf(stderr, "kotor_input: SELECT+START (evdev) -> quit\n");
+    return 1;
+  }
+
+  /* A dropped event must not surface as "no event": keep pulling until the
+   * queue gives us something the game can actually consume, or runs dry. */
+  for (;;) {
+    const int result = real_SDL_PollEvent(event);
+    if (!result || !event)
+      return result;
+    if (normalize_event(event))
+      return 1;
+  }
 }

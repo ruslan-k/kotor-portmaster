@@ -1,5 +1,54 @@
 # Changelog
 
+## 1.0.4
+
+Field report from an RG34XX-SP / Knulli tester: the hotkey button acted as
+START (pausing and unpausing in the same press), the volume buttons did
+nothing, and after quitting the game **no button on the device worked at all,
+including power** — the handheld needed a hard reset.
+
+- **A physical button with no binding no longer reaches the game.** The
+  normalizer used to forward such a button with index `0xFF`, a garbage index
+  into the engine's own tables. Pads whose hotkey emits two codes (e.g.
+  `BTN_TL2` plus `KEY_GOTO`, both enumerated by SDL because `KEY_GOTO` falls
+  inside `[BTN_JOYSTICK, KEY_MAX)`) produced two of those per press, which is
+  what read as "pause, then unpause". Verified on the R36S: the mapping's
+  unbound `b16` now logs `has no binding; event dropped` instead.
+- **`guide:` bindings are refused**, in the launcher and in the normalizer.
+  Mapping generators translate an `es_input.cfg` whose `hotkeyenable` shares a
+  button with another function into `guide:bN` plus that other binding on the
+  same `bN`; as mappings are written alphabetically, the later key silently
+  won. A physical button already claimed by one key is no longer re-claimed by
+  a later one either.
+- **SELECT+START is also read straight from evdev**, covering
+  `BTN_TRIGGER_HAPPY1..4`, for pads whose mapping declares no back/start at
+  all (SDL computes a GUID with a CRC field that often fails to match the
+  `gamecontrollerdb` line). This path stays off while the mapping is complete:
+  some drivers report the physical LT/RT as `BTN_SELECT`/`BTN_START`, where an
+  unconditional read would turn "both triggers" into "quit the game".
+- **The console is always handed back.** On KMSDRM, SDL leaves the console
+  keyboard in `K_OFF` and only restores it via `atexit` and its own fatal
+  signal handlers — a list that excludes SIGTERM. A process killed, hung in
+  teardown, or leaving through `_exit()` therefore left the whole device
+  unresponsive, power button included. The loader now restores `KDSKBMODE` /
+  `KDSETMODE` before every exit path, and the launcher repeats it as a belt.
+- **Shutdown has a deadline.** SIGTERM is handled in the same path as
+  SELECT+START (the game is asked to quit through SDL_QUIT), a failure while
+  tearing the engine down becomes a clean exit instead of a crash status, and
+  a watchdog guarantees the process leaves within
+  `KOTOR_SHUTDOWN_DEADLINE` (8s default) rather than sitting on the display.
+- **Volume follows the system volume where the CFW has no softvol**
+  (batocera/Knulli remove `.asoundrc` in auto mode, so the raw card ignores the
+  volume buttons). Opt-in via `KOTOR_SYSVOL=1`, enabled automatically only when
+  the launcher detects that platform; `KOTOR_VOLUME_FILE`/`KOTOR_VOLUME_KEY`
+  override the source.
+- `run.sh` no longer discards a `SDL_GAMECONTROLLERCONFIG` exported by the
+  user, and reads an optional `gamecontrollerdb.txt` placed next to the port —
+  a per-pad fix no longer needs a rebuild. It also sets
+  `SDL_GAMECONTROLLERCONFIG_FILE` from the firmware database and
+  `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0`, and supervises the game as a child
+  so the frontend's SIGTERM reaches it.
+
 ## 1.0.3
 
 Controller rework after the 1.0.2 field reports (muOS RG40XX-H: face and

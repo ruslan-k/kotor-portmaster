@@ -185,11 +185,54 @@ done
 
 KOTOR_CONTROLLER_MAPPINGS="03000000100800000100000010010000,Twin PS2 Adapter,a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a3,righty:a2,start:b9,x:b3,y:b0,platform:Linux,
 0300605b100800000100000010010000,USB Gamepad,a:b2,b:b1,back:b8,dpdown:h0.4,dpleft:h0.8,dpright:h0.2,dpup:h0.1,leftshoulder:b6,leftstick:b10,lefttrigger:b4,leftx:a0,lefty:a1,rightshoulder:b7,rightstick:b11,righttrigger:b5,rightx:a3,righty:a2,start:b9,x:b3,y:b0,platform:Linux,"
-if [ -n "$sdl_controllerconfig" ]; then
-  export SDL_GAMECONTROLLERCONFIG="${sdl_controllerconfig}
-${KOTOR_CONTROLLER_MAPPINGS}"
-else
-  export SDL_GAMECONTROLLERCONFIG="$KOTOR_CONTROLLER_MAPPINGS"
+
+# Ordem de precedencia (no SDL, GUID repetido: a ULTIMA linha vence):
+#   1. mapping do CFW (get_controls)         -- verdade de campo do firmware
+#   2. nossos perfis conhecidos
+#   3. gamecontrollerdb.txt ao lado do port  -- valvula de escape sem rebuild
+#   4. SDL_GAMECONTROLLERCONFIG que o usuario ja' tinha exportado -- vence tudo
+# Ate' a 1.0.3 os tres ramos SOBRESCREVIAM o env do usuario, entao quem
+# escrevia uma linha para o proprio pad via o arquivo ser ignorado em silencio.
+KOTOR_USER_MAPPINGS="${SDL_GAMECONTROLLERCONFIG:-}"
+KOTOR_LOCAL_DB=""
+[ -f "$GAMEDIR/gamecontrollerdb.txt" ] && [ ! -L "$GAMEDIR/gamecontrollerdb.txt" ] &&
+  KOTOR_LOCAL_DB=$(cat "$GAMEDIR/gamecontrollerdb.txt" 2>/dev/null)
+
+# `guide:` e' a hotkey do CFW fantasiada: geradores traduzem um es_input.cfg em
+# que `hotkeyenable` divide botao com outra funcao para guide:bN MAIS o outro
+# binding no MESMO bN. Foi o que comeu o combo de saida no caso Minecraft
+# Bedrock (20/07/2026). O normalizador ja' recusa `guide`, mas tirar aqui
+# tambem mantem o mapping honesto para qualquer outro consumidor.
+strip_guide() { sed 's/guide:[^,]*,//g'; }
+
+SDL_GAMECONTROLLERCONFIG=$(printf '%s\n%s\n%s\n%s\n' \
+  "${sdl_controllerconfig:-}" "$KOTOR_CONTROLLER_MAPPINGS" \
+  "$KOTOR_LOCAL_DB" "$KOTOR_USER_MAPPINGS" | strip_guide | grep -v '^[[:space:]]*$')
+export SDL_GAMECONTROLLERCONFIG
+
+# Base do firmware para os pads que nao vieram no $sdl_controllerconfig
+# (padrao do ports/asm2_127, launcher ARMHF aprovado).
+if [ -z "${SDL_GAMECONTROLLERCONFIG_FILE:-}" ]; then
+  for db in "$controlfolder/gamecontrollerdb.txt" \
+            /opt/system/Tools/PortMaster/gamecontrollerdb.txt \
+            /roms/ports/PortMaster/gamecontrollerdb.txt \
+            /usr/share/SDL2/gamecontrollerdb.txt; do
+    [ -n "$db" ] && [ -f "$db" ] && [ ! -L "$db" ] &&
+      { export SDL_GAMECONTROLLERCONFIG_FILE="$db"; break; }
+  done
+fi
+
+# O mapping do CFW e' autorado em ROTULO impresso; o SDL fala POSICAO.
+export SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0
+
+# Volume por software: SO' onde o CFW abre card cru sem softvol (batocera/
+# Knulli faz `rm -f .asoundrc` no modo auto). Em device com pulse/softvol isto
+# atenuaria em dobro, entao nao liga sozinho em qualquer lugar.
+if [ -z "${KOTOR_SYSVOL:-}" ]; then
+  if [ -f /var/run/batocera-pending-volume ] || [ -f /userdata/system/batocera.conf ]; then
+    export KOTOR_SYSVOL=1
+    echo "volume por software: ON (batocera/Knulli, card sem softvol)"
+  fi
 fi
 command -v pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
 
@@ -200,13 +243,64 @@ command -v pm_platform_helper >/dev/null 2>&1 && pm_platform_helper "$BIN"
 # filho supervisionado.
 # O normalizador de pad (32-bit) entra SO no processo do jogo: exportado, ele
 # contamina cada helper de 64 bits do wrapper com "wrong ELF class" no stderr.
+#
+# v1.0.4: o jogo passa a ser filho supervisionado (padrao do ports/chrono). O
+# launcher continua dono do PID exato e encaminha TERM: o binario trata SIGTERM
+# no MESMO caminho do SELECT+START e tem prazo proprio de desmonte.
+child_pid=
+stop_child_done=
+stop_child() {
+  [ -n "${child_pid:-}" ] || return 0
+  # Idempotente: a trap de TERM roda e, logo depois, a de EXIT roda de novo.
+  # Sem esta guarda o segundo TERM chegava no jogo durante o desmonte.
+  [ -z "$stop_child_done" ] || return 0
+  stop_child_done=1
+  kill -TERM "$child_pid" 2>/dev/null || return 0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    kill -0 "$child_pid" 2>/dev/null || return 0
+    sleep 1
+  done
+  kill -KILL "$child_pid" 2>/dev/null || true
+}
+trap stop_child EXIT INT TERM
+
 if [ -n "$INPUT_LIB" ]; then
-  LD_PRELOAD="$INPUT_LIB${LD_PRELOAD:+:$LD_PRELOAD}" "$BIN"
+  LD_PRELOAD="$INPUT_LIB${LD_PRELOAD:+:$LD_PRELOAD}" "$BIN" &
 else
-  "$BIN"
+  "$BIN" &
 fi
-status=$?
+child_pid=$!
+# Um sinal com trap INTERROMPE o `wait`, que devolve 128+sinal antes de o filho
+# ter saido -- foi assim que o launcher reportou 143 com o jogo saindo 0 (.73).
+# O filho so' e' colhido quando o `wait` retorna por ele: enquanto isso, um novo
+# `wait` ainda entrega o status verdadeiro.
+while :; do
+  wait "$child_pid"
+  status=$?
+  # interrupcao com o filho ainda vivo: continuar esperando
+  kill -0 "$child_pid" 2>/dev/null && continue
+  if [ "$status" -gt 128 ]; then
+    wait "$child_pid" 2>/dev/null
+    real=$?
+    [ "$real" -ne 127 ] && status=$real
+  fi
+  break
+done
+child_pid=
+trap - EXIT INT TERM
 echo "== fim (status $status) =="
+
+# Devolver o console e' obrigatorio e nao pode depender do binario ter saido
+# bem: no KMSDRM a SDL deixa o teclado do console em K_OFF e, se o processo
+# levar SIGKILL, NADA volta a responder no aparelho -- inclusive o power. O
+# binario ja' restaura por conta propria; isto aqui e' o cinto para o caso de
+# ele nao ter chegado la'.
+for _tty in "${CUR_TTY:-}" /dev/tty0 /dev/tty1; do
+  [ -n "$_tty" ] && [ -c "$_tty" ] || continue
+  ${ESUDO:-} kbd_mode -u -C "$_tty" 2>/dev/null
+  printf '\033c' > "$_tty" 2>/dev/null
+  break
+done
 
 command -v pm_finish >/dev/null 2>&1 && pm_finish
 exit $status

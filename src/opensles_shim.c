@@ -8,6 +8,7 @@
 #include <SDL2/SDL.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -23,6 +24,136 @@
 #include "minimp3_ex.h"
 #include <fcntl.h>
 #include <sys/stat.h>
+
+/* --------------------------------------------------------- volume do sistema
+ *
+ * "Plano C" -- portado de sonic4ep2-nextos/src/sonic_audio.c (port AArch64 V6,
+ * aprovado pelos testers em muOS/ROCKNIX/R36S).  O codigo e' arch-neutro: le
+ * arquivo e multiplica um float, nada de aarch64 atravessa.
+ *
+ * Motivo (documentado em suportando_outros_devices/matriz-devices.md): no modo
+ * "auto" o batocera/Knulli faz `rm -f /userdata/system/.asoundrc`, entao nao
+ * existe softvol pros botoes de volume controlarem.  O card cru abre com o
+ * volume travado, e os botoes -- que continuam funcionando e atualizando o
+ * estado do sistema -- nao chegam no nosso stream.  A resposta certa ali e'
+ * ganho por software seguindo o volume do sistema.
+ *
+ * OPT-IN (KOTOR_SYSVOL=1, ligado pelo run.sh so' quando detecta batocera/
+ * Knulli): nos devices em que o volume e' do sistema (pulse/softvol) isto
+ * atenuaria em dobro.
+ */
+static volatile float g_sys_vol = 1.0f;
+static int g_sysvol_on;
+
+/* Um NUMERO cru 0-100 (ex.: /var/run/batocera-pending-volume, atualizado
+ * IMEDIATAMENTE no aperto do botao; o batocera.conf so' commita ~2s depois). */
+static int sysvol_read_bare_int(const char *path, float *out) {
+  FILE *fp = fopen(path, "r");
+  if (!fp) return 0;
+  char buf[64] = {0};
+  size_t n = fread(buf, 1, sizeof buf - 1, fp);
+  fclose(fp);
+  if (!n) return 0;
+  char *p = buf;
+  while (*p == ' ' || *p == '\t') p++;
+  if (*p < '0' || *p > '9') return 0;
+  int v = atoi(p);
+  if (v < 0 || v > 100) return 0;
+  *out = (float)v / 100.0f;
+  return 1;
+}
+
+/* chave audio.volume=N de um arquivo de config (batocera.conf / system.cfg) */
+static int sysvol_read_conf(const char *path, const char *key, float *out) {
+  FILE *fp = fopen(path, "r");
+  if (!fp) return 0;
+  const size_t kl = strlen(key);
+  int got = 0;
+  char line[256];
+  while (fgets(line, sizeof line, fp)) {
+    char *p = line;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '#' || *p == ';') continue;
+    if (strncmp(p, key, kl) != 0) continue;
+    char *eq = strchr(p, '=');
+    if (!eq) continue;
+    int v = atoi(eq + 1);
+    if (v >= 0 && v <= 100) { *out = (float)v / 100.0f; got = 1; }
+  }
+  fclose(fp);
+  return got;
+}
+
+/* Fallback device-agnostico: mixer ALSA Master, parseando o "[NN%]". */
+static int sysvol_read_amixer(float *out) {
+  FILE *fp = popen("amixer sget Master 2>/dev/null", "r");
+  if (!fp) return 0;
+  char line[256];
+  int got = 0;
+  while (!got && fgets(line, sizeof line, fp)) {
+    for (char *b = strchr(line, '['); b; b = strchr(b + 1, '[')) {
+      char *pct = strchr(b, '%');
+      if (!pct || pct < b) continue;
+      int v = atoi(b + 1);
+      if (v >= 0 && v <= 100) { *out = (float)v / 100.0f; got = 1; }
+      break;
+    }
+  }
+  pclose(fp);
+  return got;
+}
+
+static int sysvol_read(float *out) {
+  const char *override = getenv("KOTOR_VOLUME_FILE");
+  const char *key = getenv("KOTOR_VOLUME_KEY");
+  if (!key || !*key) key = "audio.volume";
+  if (override && *override) {
+    if (sysvol_read_bare_int(override, out)) return 1;
+    if (sysvol_read_conf(override, key, out)) return 1;
+  }
+  if (sysvol_read_bare_int("/var/run/batocera-pending-volume", out)) return 1;
+  static const char *confs[] = {
+      "/userdata/system/batocera.conf",             /* batocera / Knulli */
+      "/storage/.config/system/configs/system.cfg", /* ROCKNIX/ArchR/JELOS */
+      "/storage/.config/distribution/configs/distribution.conf",
+  };
+  for (unsigned i = 0; i < sizeof confs / sizeof confs[0]; ++i)
+    if (sysvol_read_conf(confs[i], key, out)) return 1;
+  return sysvol_read_amixer(out);
+}
+
+static void *sysvol_thread(void *arg) {
+  (void)arg;
+  float last = -1.0f;
+  for (;;) {
+    float v;
+    if (sysvol_read(&v)) {
+      g_sys_vol = v;
+      if (v != last) {
+        debugPrintf("opensles_shim: volume do sistema -> %.2f\n", v);
+        last = v;
+      }
+    }
+    usleep(250000); /* ~0.25s: responde rapido ao botao */
+  }
+  return NULL;
+}
+
+static void sysvol_start(void) {
+  const char *value = getenv("KOTOR_SYSVOL");
+  if (!value || strcmp(value, "0") == 0)
+    return;
+  float v0;
+  if (sysvol_read(&v0)) g_sys_vol = v0;
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, sysvol_thread, NULL) != 0) {
+    debugPrintf("opensles_shim: volume por software indisponivel (thread)\n");
+    return;
+  }
+  pthread_detach(thread);
+  g_sysvol_on = 1;
+  debugPrintf("opensles_shim: volume por software ON (vol=%.2f)\n", g_sys_vol);
+}
 
 /* fnaSound cria 32 vozes no init; com 16 slots as vozes 17..32 reciclavam o
  * slot 0 (varias vozes do jogo apontando pro MESMO player = SFX corrompido). */
@@ -604,8 +735,11 @@ static void sdl_audio_callback(void *userdata, Uint8 *stream, int len) {
     }
   }
 
-  /* Soft-clip using tanh-style limiter - smooth, no discontinuities */
-  const float master_gain = 1.0f;
+  /* Soft-clip using tanh-style limiter - smooth, no discontinuities.
+   * O ganho do sistema entra no mesmo lugar do master_gain, antes do
+   * limitador: baixar o volume tambem afasta o sinal do soft-clip, que e' o
+   * comportamento esperado de um controle de volume. */
+  const float master_gain = g_sysvol_on ? g_sys_vol : 1.0f;
   const float threshold = 28000.0f;
   const float knee = 4000.0f;  /* transition zone */
 
@@ -649,6 +783,7 @@ static void ensure_audio_initialized(void) {
   SDL_PauseAudioDevice(g_audio_dev, 0);
   g_pump_running = 1;
   pthread_create(&g_pump_thread, NULL, pump_thread_main, NULL);
+  sysvol_start();
   g_audio_initialized = 1;
 }
 

@@ -13,12 +13,17 @@
  * MIT license. See LICENSE.
  */
 #include <dirent.h>
+#include <fcntl.h>
+#include <linux/kd.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -61,6 +66,144 @@ static void comb_append(DynLibFunction *tbl, int n) {
   g_comb_n += n;
 }
 
+/* ---- console / desligamento ------------------------------------------------
+ *
+ * O SDL2, no caminho KMSDRM, poe o teclado do console em K_OFF e so' restaura
+ * por `atexit(kbd_cleanup_atexit)` e pelos handlers de sinal fatal dele
+ * (SDL_evdev_kbd.c).  A lista de sinais fatais da SDL nao inclui SIGTERM --
+ * "Handlers for SIGTERM and SIGINT are installed in SDL_QuitInit", e la' o
+ * SIGTERM apenas POSTA um SDL_QUIT.  Resultado: processo morto por SIGKILL, ou
+ * pendurado no teardown, ou saindo por `_exit()` deixa o console em K_OFF e o
+ * aparelho inteiro para de responder -- inclusive o botao de power.
+ *
+ * Nenhum port nosso tinha isso (varredura de 07/08/2026).  E' justamente o
+ * furo que a receita de `_exit` do ports/chrono abriria aqui, porque `_exit`
+ * pula o atexit da SDL.  Entao: restaurar o console e' NOSSO, e roda antes de
+ * qualquer saida.
+ *
+ * So' ioctl: e' seguro chamar de handler de sinal.
+ */
+static void console_restore(void) {
+  const char *candidates[] = {getenv("CUR_TTY"), "/dev/tty0", "/dev/tty1",
+                              "/dev/console", NULL};
+  for (int i = 0; candidates[i]; ++i) {
+    if (!candidates[i][0])
+      continue;
+    int fd = open(candidates[i], O_RDWR | O_NOCTTY);
+    if (fd < 0)
+      continue;
+    ioctl(fd, KDSKBMODE, K_UNICODE); /* tira o raw/K_OFF que a SDL deixou */
+    ioctl(fd, KDSETMODE, KD_TEXT);
+    close(fd);
+    return;
+  }
+}
+
+/* Saida terminal, sempre com o console devolvido ao dono. */
+static void kotor_exit_now(int status) {
+  console_restore();
+  fflush(NULL);
+  _exit(status);
+}
+
+/* Depois que a parte segura terminou, um SIGSEGV/SIGBUS no desmonte das
+ * threads da engine nao pode virar "o jogo quebrou": receita do
+ * ports/chrono (ct_platform.c), medida no R36S. */
+static volatile sig_atomic_t g_shutting_down;
+static volatile sig_atomic_t g_sdl_main_returned;
+
+static void shutdown_fault(int sig) {
+  const char msg[] = "SHUTDOWN: falha no teardown; saindo limpo\n";
+  ssize_t ignored = write(2, msg, sizeof msg - 1);
+  (void)ignored;
+  (void)sig;
+  kotor_exit_now(0);
+}
+
+/* Criada no arranque e dormindo o tempo todo: um handler de sinal nao pode
+ * chamar pthread_create nem sigaction, entao quem faz o trabalho e' esta
+ * thread, e o handler so' levanta a flag. */
+static void *shutdown_watchdog(void *arg) {
+  (void)arg;
+  const struct timespec tick = {.tv_sec = 0, .tv_nsec = 200 * 1000 * 1000};
+  while (!g_shutting_down)
+    nanosleep(&tick, NULL);
+
+  /* Primeiro o caminho LIMPO, o mesmo do SELECT+START: pedir ao jogo que
+   * feche.  Ate' a 1.0.3 quem fazia isto era o handler de SIGTERM da propria
+   * SDL; como agora o nosso handler e' instalado antes, a SDL nao instala o
+   * dela (ela so' assume o sinal quando a disposicao ainda e' SIG_DFL) e o
+   * SDL_QUIT teria deixado de existir.  SDL_PushEvent e' thread-safe. */
+  if (!g_sdl_main_returned) {
+    SDL_Event quit;
+    memset(&quit, 0, sizeof quit);
+    quit.type = SDL_QUIT;
+    SDL_PushEvent(&quit);
+  }
+
+  /* daqui pra frente, falha de teardown vira saida limpa (receita do chrono) */
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = shutdown_fault;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_NODEFER;
+  sigaction(SIGSEGV, &sa, NULL);
+  sigaction(SIGBUS, &sa, NULL);
+  sigaction(SIGABRT, &sa, NULL);
+  sigaction(SIGFPE, &sa, NULL);
+
+  long seconds = 8;
+  const char *env = getenv("KOTOR_SHUTDOWN_DEADLINE");
+  if (env && atoi(env) > 0)
+    seconds = atoi(env);
+  const struct timespec deadline = {.tv_sec = seconds, .tv_nsec = 0};
+  nanosleep(&deadline, NULL);
+
+  const char msg[] = "SHUTDOWN: prazo estourado; encerrando o processo\n";
+  ssize_t ignored = write(2, msg, sizeof msg - 1);
+  (void)ignored;
+  kotor_exit_now(0);
+  return NULL;
+}
+
+static void install_shutdown_watchdog(void) {
+  pthread_t thread;
+  if (pthread_create(&thread, NULL, shutdown_watchdog, NULL) == 0)
+    pthread_detach(thread);
+  else
+    debugPrintf("watchdog de desligamento indisponivel (pthread_create)\n");
+}
+
+/* Chamado quando o jogo ja' devolveu o controle (SDL_main retornou) ou quando
+ * o frontend pediu para sair.  A parte segura ja' rodou; daqui pra frente o
+ * unico objetivo e' sair do caminho sem deixar display, audio ou console
+ * presos.  Uma atribuicao a sig_atomic_t: chamavel de handler de sinal. */
+static void start_shutdown_deadline(void) { g_shutting_down = 1; }
+
+/* SIGTERM/SIGINT: o frontend pediu para fechar.  A SDL so' posta um SDL_QUIT,
+ * que o jogo pode nunca consumir se ja' estiver pendurado -- por isso o prazo
+ * comeca a contar aqui. */
+static void terminate_handler(int sig) {
+  (void)sig;
+  start_shutdown_deadline();
+}
+
+static void install_terminate_handlers(void) {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_handler = terminate_handler;
+  sigemptyset(&sa.sa_mask);
+  /* Handler PERSISTENTE de proposito.  Com SA_RESETHAND, o segundo SIGTERM --
+   * que o launcher manda naturalmente quando a trap de EXIT roda depois da
+   * trap de TERM -- caia no SIG_DFL e matava o processo no meio do desmonte:
+   * medido no .73, status 143 em vez de 0.  Ficar sem SIG_DFL e' seguro
+   * porque o watchdog garante a saida dentro do prazo. */
+  sa.sa_flags = 0;
+  sigaction(SIGTERM, &sa, NULL);
+  sigaction(SIGINT, &sa, NULL);
+  signal(SIGPIPE, SIG_IGN);
+}
+
 /* ---- crash handler (armhf sigcontext) ------------------------------------- */
 static void crash_handler(int sig, siginfo_t *info, void *uctx) {
   ucontext_t *uc = (ucontext_t *)uctx;
@@ -98,7 +241,7 @@ static void crash_handler(int sig, siginfo_t *info, void *uctx) {
   }
   fprintf(stderr, "=== END CRASH ===\n");
   fflush(stderr);
-  _exit(139);
+  kotor_exit_now(139); /* nunca sair sem devolver o console */
 }
 static void install_crash_handler(void) {
   struct sigaction sa; memset(&sa, 0, sizeof(sa));
@@ -246,6 +389,12 @@ int main(int argc, char *argv[]) {
   (void)argc; (void)argv;
   setvbuf(stderr, NULL, _IONBF, 0);
   install_crash_handler();
+  install_terminate_handlers();
+  install_shutdown_watchdog();
+  /* Rede de seguranca para toda saida normal: o atexit da SDL restaura o
+   * teclado do console, mas so' quando o processo chega ao exit() de verdade
+   * e so' quando a SDL chegou a inicializar o caminho evdev. */
+  atexit(console_restore);
   debugPrintf("=== Star Wars: KOTOR -> Mali-450 (Linux/SDL2/GLES2) ===\n");
 
   detect_screen_geometry();
@@ -354,6 +503,15 @@ int main(int argc, char *argv[]) {
   char *av[] = { (char *)"kotor", NULL };
   debugPrintf("calling SDL_main...\n");
   int rc = sdl_main(1, av);
+  g_sdl_main_returned = 1;
   debugPrintf("SDL_main returned %d\n", rc);
-  return rc;
+
+  /* O jogo saiu: a parte segura acabou.  O desmonte de uma engine Android
+   * carregada por so-loader nao tem garantia de terminar -- threads de som, de
+   * recurso e do driver GL seguem vivas.  Prazo ligado e saida terminal com o
+   * console devolvido; ficar pendurado aqui e' o que deixa o aparelho morto.
+   */
+  start_shutdown_deadline();
+  kotor_exit_now(rc);
+  return rc; /* inalcancavel */
 }
