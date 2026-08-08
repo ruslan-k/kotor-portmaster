@@ -83,21 +83,38 @@ static void comb_append(DynLibFunction *tbl, int n) {
  *
  * So' ioctl: e' seguro chamar de handler de sinal.
  */
-static void console_restore(void) {
+static int console_restore(void) {
+  /* NAO usar NULL como terminador: o primeiro candidato e' um getenv, e quando
+   * CUR_TTY nao existe ele JA' e' NULL -- o laco terminava na entrada zero e
+   * nada era restaurado.  Medido no Mali-450: "console devolvido em 0 tty(s)"
+   * com o console em K_OFF do lado de fora.  Tamanho fixo + pular vazios. */
   const char *candidates[] = {getenv("CUR_TTY"), "/dev/tty0", "/dev/tty1",
-                              "/dev/console", NULL};
-  for (int i = 0; candidates[i]; ++i) {
-    if (!candidates[i][0])
+                              "/dev/console"};
+  int restored = 0;
+  for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; ++i) {
+    if (!candidates[i] || !candidates[i][0])
       continue;
     int fd = open(candidates[i], O_RDWR | O_NOCTTY);
     if (fd < 0)
       continue;
-    ioctl(fd, KDSKBMODE, K_UNICODE); /* tira o raw/K_OFF que a SDL deixou */
-    ioctl(fd, KDSETMODE, KD_TEXT);
+    /* Abrir NAO e' prova de nada: CUR_TTY costuma apontar para o pty da
+     * sessao (ssh) ou para um /dev/tty qualquer, onde o open passa e o ioctl
+     * devolve ENOTTY.  Medido no Mali-450: a versao que dava `return` no
+     * primeiro open bem-sucedido saia sem NUNCA tocar no /dev/tty0, e o
+     * console ficava em K_OFF do mesmo jeito.  So' o ioctl conta, e todos os
+     * candidatos que aceitarem sao restaurados (a SDL mexe em um, mas nao
+     * custa nada acertar os outros). */
+    if (ioctl(fd, KDSKBMODE, K_UNICODE) == 0) {
+      ioctl(fd, KDSETMODE, KD_TEXT);
+      restored++;
+    }
     close(fd);
-    return;
   }
+  return restored;
 }
+
+/* atexit() so' aceita void(void) */
+static void console_restore_atexit(void) { (void)console_restore(); }
 
 /* Saida terminal, sempre com o console devolvido ao dono. */
 static void kotor_exit_now(int status) {
@@ -105,6 +122,7 @@ static void kotor_exit_now(int status) {
   fflush(NULL);
   _exit(status);
 }
+
 
 /* Depois que a parte segura terminou, um SIGSEGV/SIGBUS no desmonte das
  * threads da engine nao pode virar "o jogo quebrou": receita do
@@ -386,6 +404,17 @@ typedef void (*mount_fn)(void *env, void *obj, void *jstr);
 typedef void (*lifecycle_fn)(void *env, void *obj);
 
 int main(int argc, char *argv[]) {
+  /* Modo de servico: devolver o console e sair.  Existe porque o ioctl
+   * KDSKBMODE exige privilegio -- medido na ArkOS, o jogo rodando como usuario
+   * comum leva EPERM e nao consegue se restaurar.  O launcher chama isto com o
+   * sudo do CFW.  E' mais portavel que depender do `kbd_mode` (que recusa sair
+   * de K_OFF sem -f e nao toca no KDSETMODE) e nao acrescenta dependencia:
+   * o binario ja' esta la'. */
+  if (argc > 1 && strcmp(argv[1], "--restore-console") == 0) {
+    const int n = console_restore();
+    printf("console devolvido em %d tty(s)\n", n);
+    return n > 0 ? 0 : 1;
+  }
   (void)argc; (void)argv;
   setvbuf(stderr, NULL, _IONBF, 0);
   install_crash_handler();
@@ -394,7 +423,7 @@ int main(int argc, char *argv[]) {
   /* Rede de seguranca para toda saida normal: o atexit da SDL restaura o
    * teclado do console, mas so' quando o processo chega ao exit() de verdade
    * e so' quando a SDL chegou a inicializar o caminho evdev. */
-  atexit(console_restore);
+  atexit(console_restore_atexit);
   debugPrintf("=== Star Wars: KOTOR -> Mali-450 (Linux/SDL2/GLES2) ===\n");
 
   detect_screen_geometry();
@@ -512,6 +541,9 @@ int main(int argc, char *argv[]) {
    * console devolvido; ficar pendurado aqui e' o que deixa o aparelho morto.
    */
   start_shutdown_deadline();
+  /* logado para o teste de campo poder PROVAR a devolucao (um `open` que passa
+   * num pty nao restaura nada; so' o ioctl conta) */
+  debugPrintf("console devolvido em %d tty(s)\n", console_restore());
   kotor_exit_now(rc);
   return rc; /* inalcancavel */
 }

@@ -295,11 +295,26 @@ echo "== fim (status $status) =="
 # levar SIGKILL, NADA volta a responder no aparelho -- inclusive o power. O
 # binario ja' restaura por conta propria; isto aqui e' o cinto para o caso de
 # ele nao ter chegado la'.
+# O ioctl KDSKBMODE exige privilegio: medido na ArkOS, o jogo rodando como
+# usuario comum leva EPERM e NAO consegue devolver o console sozinho (como root
+# funciona). Entao aqui o sudo nao e' opcional -- se o CFW nao exportou ESUDO,
+# procurar um sudo sem senha antes de desistir.
+_esudo="${ESUDO:-}"
+if [ -z "$_esudo" ] && command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  _esudo="sudo"
+fi
+# O proprio binario sabe devolver o console (KDSKBMODE + KDSETMODE); aqui ele
+# roda com privilegio, que e' o que faltava. `kbd_mode` fica como alternativa
+# para quando o binario nao puder rodar -- e precisa do -f, porque ele se
+# recusa a sair de um modo "desconhecido" (K_OFF) sem forcar.
+$_esudo "$BIN" --restore-console 2>/dev/null ||
+  for _tty in "${CUR_TTY:-}" /dev/tty0 /dev/tty1; do
+    [ -n "$_tty" ] && [ -c "$_tty" ] || continue
+    $_esudo kbd_mode -u -f -C "$_tty" 2>/dev/null
+  done
 for _tty in "${CUR_TTY:-}" /dev/tty0 /dev/tty1; do
   [ -n "$_tty" ] && [ -c "$_tty" ] || continue
-  ${ESUDO:-} kbd_mode -u -C "$_tty" 2>/dev/null
   printf '\033c' > "$_tty" 2>/dev/null
-  break
 done
 
 command -v pm_finish >/dev/null 2>&1 && pm_finish

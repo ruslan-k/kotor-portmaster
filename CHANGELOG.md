@@ -31,7 +31,11 @@ including power** — the handheld needed a hard reset.
   signal handlers — a list that excludes SIGTERM. A process killed, hung in
   teardown, or leaving through `_exit()` therefore left the whole device
   unresponsive, power button included. The loader now restores `KDSKBMODE` /
-  `KDSETMODE` before every exit path, and the launcher repeats it as a belt.
+  `KDSETMODE` before every exit path. Because that ioctl needs privilege — a
+  port running as an ordinary user gets `EPERM` — the binary also answers
+  `--restore-console`, which the launcher calls through the CFW's sudo once the
+  game is gone. Verified from a console forced into `K_OFF`/`KD_GRAPHICS` on
+  both a root CFW and an unprivileged one.
 - **Shutdown has a deadline.** SIGTERM is handled in the same path as
   SELECT+START (the game is asked to quit through SDL_QUIT), a failure while
   tearing the engine down becomes a clean exit instead of a crash status, and

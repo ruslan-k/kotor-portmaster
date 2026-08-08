@@ -130,7 +130,7 @@ static void evdev_open(void) {
     return;
   evdev_count = 0;
   const char *value = getenv("KOTOR_INPUT_EVDEV");
-  if (value && strcmp(value, "0") == 0) {
+  if (!remap_enabled() || (value && strcmp(value, "0") == 0)) {
     fprintf(stderr, "kotor_input: evdev exit chord disabled by env\n");
     return;
   }
@@ -158,7 +158,17 @@ static void evdev_open(void) {
 /*
  * Returns 1 while both are held. Never blocks: every fd is non-blocking.
  *
- * ONLY consulted when the SDL mapping failed to declare back/start.  The
+ * Called on EVERY poll, so the state is current from the first frame.  Opening
+ * the descriptors lazily, only once the gate below opens, arrives too late:
+ * the gate needs the mapping, the mapping is only known after the first
+ * joystick event, and that first event IS the chord press -- so the press was
+ * missed and only the release reached us (measured on the R36S: the game
+ * stayed up, log showed the evdev node being opened between the press and the
+ * release).  Reading is free and does not consume events for SDL: each open
+ * descriptor gets its own copy of the stream.
+ *
+ * Whether we ACT on it is gated: only when the SDL mapping failed to declare
+ * back/start.  The
  * reference ports OR the two paths unconditionally, which is safe on the pads
  * they were measured on; it is NOT safe in general.  Measured counter-example
  * (RG34XX-SP / Knulli): that driver reports the physical LT as BTN_SELECT and
@@ -789,10 +799,18 @@ int SDL_PollEvent(SDL_Event *event) {
     return 1;
   }
 
-  /* Exit chord from evdev, ONLY while the SDL mapping cannot provide it.
-   * See the comment on evdev_exit_chord() for why this is not an
-   * unconditional OR. */
-  if (event && exit_chord_needs_evdev() && evdev_exit_chord()) {
+  /* Ler SEMPRE (estado atual desde o primeiro frame), agir so' quando o
+   * mapping da SDL nao consegue entregar o combo. */
+  const int chord_held = evdev_exit_chord();
+  /* Trinco: o combo fica "apertado" por dezenas de frames, e sem isto cada
+   * poll dentro da janela reemitia SDL_QUIT e uma linha de log -- medido no
+   * R36S, milhares de linhas e 766 KB de debug.log num unico aperto.
+   * Um SDL_QUIT por aperto; rearma quando soltar. */
+  static int chord_fired;
+  if (!chord_held)
+    chord_fired = 0;
+  if (event && chord_held && !chord_fired && exit_chord_needs_evdev()) {
+    chord_fired = 1;
     memset(event, 0, sizeof(*event));
     event->type = SDL_QUIT;
     fprintf(stderr, "kotor_input: SELECT+START (evdev) -> quit\n");
