@@ -28,3 +28,4 @@ gameinprogress/
 saves/
 .lockfile
 .lock/
+dist/
