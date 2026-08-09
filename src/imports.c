@@ -41,6 +41,7 @@
 #include "pthr.h"
 #include "opensles_shim.h"
 #include "softfp_shim.h"
+#include "kotor_framework.h"
 
 int screen_width = 1280, screen_height = 720;
 
@@ -912,6 +913,7 @@ static void SDL_GL_SwapWindow_trace(SDL_Window *window) {
                 quarter[0], quarter[1], quarter[2], quarter[3],
                 (unsigned)glGetError());
   }
+  kotor_framework_observe_swap(window);
   SDL_GL_SwapWindow(window);
 }
 

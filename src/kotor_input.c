@@ -5,7 +5,7 @@
  * standardized Android order (buttons: A=0 B=1 X=2 Y=3 BACK=4 GUIDE=5 START=6
  * L3=7 R3=8 LB=9 RB=10 DPAD=11..14; axes: LX=0 LY=1 RX=2 RY=3 LT=4 RT=5).
  * SDL_GAMECONTROLLERCONFIG alone cannot change raw joystick event indices, so
- * this LD_PRELOAD boundary translates them before the events reach the game.
+ * this linked boundary translates them before the events reach the game.
  *
  * v1.0.3: the physical layout is no longer guessed from VID/PID profiles.
  * Every CFW ships the authoritative layout of its own pad (PortMaster
@@ -49,6 +49,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <unistd.h>
+
+#include "kotor_framework.h"
 
 typedef int (*sdl_poll_event_fn)(SDL_Event *);
 
@@ -788,14 +790,17 @@ int SDL_PollEvent(SDL_Event *event) {
   if (!real_SDL_PollEvent)
     return 0;
 
-  if (poll_injected_event(event))
+  if (poll_injected_event(event)) {
+    kotor_framework_observe_event(event);
     return 1;
+  }
 
   if (event && queued_hat_count) {
     *event = queued_hat_events[queued_hat_head];
     queued_hat_head =
         (queued_hat_head + 1) % SDL_arraysize(queued_hat_events);
     queued_hat_count--;
+    kotor_framework_observe_event(event);
     return 1;
   }
 
@@ -814,6 +819,7 @@ int SDL_PollEvent(SDL_Event *event) {
     memset(event, 0, sizeof(*event));
     event->type = SDL_QUIT;
     fprintf(stderr, "kotor_input: SELECT+START (evdev) -> quit\n");
+    kotor_framework_observe_event(event);
     return 1;
   }
 
@@ -821,9 +827,13 @@ int SDL_PollEvent(SDL_Event *event) {
    * queue gives us something the game can actually consume, or runs dry. */
   for (;;) {
     const int result = real_SDL_PollEvent(event);
-    if (!result || !event)
+    if (!result || !event) {
+      kotor_framework_poll_input();
       return result;
-    if (normalize_event(event))
+    }
+    if (normalize_event(event)) {
+      kotor_framework_observe_event(event);
       return 1;
+    }
   }
 }

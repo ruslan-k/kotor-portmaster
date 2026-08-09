@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.1.0
+
+- Integrated the complete NextOS runtime framework while preserving KOTOR's
+  native Android order: constructors, `JNI_OnLoad`, activity/resume, OBB mount
+  and `SDL_main` remain in the proven sequence.
+- Added capability-based `nxbootstrap` launch and NXExtract 1.2.6. The public
+  ZIP now has the standard PortMaster launcher plus `kotor/`; the legacy
+  `run.sh` layer is gone.
+- Consolidated the loader, controller normalizer and framework into one public
+  ARMHF executable named `kotor-nextos` (maximum requirement `GLIBC_2.28`).
+- Added runtime evidence for the real engine-owned graphics context, opened
+  audio device and active controller mapping. No second GL context, audio
+  device or controller event loop is created by the framework.
+- Kept the dynamic PortMaster/SDL mapping, unbound-button filtering,
+  guide-button refusal, trigger handling, evdev fallback and Select+Start
+  save-safe exit from 1.0.4.
+- Moved privileged KMSDRM console restoration into `kotor-nextos` itself. On
+  non-root CFWs the process runs its immutable `/proc` executable descriptor
+  through passwordless `sudo -n`, so removing `run.sh` cannot leave the
+  keyboard, controls or power button in SDL's `K_OFF` mode.
+- Replaced the package recipe with a deterministic, BYO-data-only release gate
+  that audits every ELF for `GLIBC <= 2.30`, rejects private data and proves
+  that `run.sh` and the old preload library cannot re-enter the ZIP.
+- Fixed `nxbootstrap` descriptor probes so checking executable/lock files never
+  leaves the launcher's standard error redirected to `/dev/null`; runtime and
+  framework diagnostics now remain in `debug.log` through the full handoff.
+- Accepted the same release binary on real fbdev/Mali-450 and
+  KMSDRM/Mali-G31 systems, including graphics, audio, controller discovery,
+  extraction/adoption and clean console restoration.
+
 ## 1.0.4
 
 Field report from an RG34XX-SP / Knulli tester: the hotkey button acted as

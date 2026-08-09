@@ -15,6 +15,9 @@
 4. Your source files in `gamedata/` are never deleted. After a successful
    install you may remove them yourself to free space.
 
+The package intentionally has no `run.sh`: the visible PortMaster launcher
+loads the declarative `nxport.json` contract through `nxbootstrap.sh`.
+
 If the launcher cannot find its runtime it writes
 `kotor-launcher-error.log` next to itself listing every path it tried.
 
@@ -32,6 +35,9 @@ If the launcher cannot find its runtime it writes
    (um APK do KOTOR II, por exemplo, é rejeitado como jogo diferente).
 4. Seus arquivos em `gamedata/` nunca são apagados. Depois da instalação você
    pode removê-los manualmente para liberar espaço.
+
+O pacote não possui `run.sh`: o launcher visível do PortMaster carrega o
+contrato declarativo `nxport.json` através do `nxbootstrap.sh`.
 
 Se o launcher não encontrar o runtime, ele grava `kotor-launcher-error.log`
 ao lado de si listando cada caminho tentado.

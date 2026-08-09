@@ -13,8 +13,10 @@
  * MIT license. See LICENSE.
  */
 #include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <linux/kd.h>
+#include <limits.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -23,6 +25,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <ucontext.h>
 #include <unistd.h>
@@ -34,6 +37,7 @@
 #include "util.h"
 #include "jni_fake.h"
 #include "softfp_shim.h"
+#include "kotor_framework.h"
 
 /* the shim tables */
 extern DynLibFunction dynlib_functions[];
@@ -113,12 +117,77 @@ static int console_restore(void) {
   return restored;
 }
 
+/* Keep an immutable descriptor for the exact running ELF.  On CFWs where the
+ * game user cannot issue KDSKBMODE, a passwordless sudo helper executes this
+ * same inode through the still-live parent's /proc fd.  This replaces the
+ * legacy run.sh postamble without trusting argv[0] or a mutable ROM path. */
+static int g_console_self_fd = -1;
+static int g_console_restore_attempted;
+
+static void console_restore_helper_init(void) {
+  struct stat status;
+  int fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+  if (fd >= 0 && fstat(fd, &status) == 0 && S_ISREG(status.st_mode)) {
+    g_console_self_fd = fd;
+    return;
+  }
+  if (fd >= 0)
+    close(fd);
+}
+
+static const char *console_sudo_path(void) {
+  static const char *const candidates[] = {
+      "/usr/bin/sudo", "/bin/sudo", "/usr/local/bin/sudo"};
+  size_t index;
+  for (index = 0; index < sizeof(candidates) / sizeof(candidates[0]); ++index)
+    if (access(candidates[index], X_OK) == 0)
+      return candidates[index];
+  return NULL;
+}
+
+static int console_restore_owned(void) {
+  const char *sudo_path;
+  char self_fd_path[64];
+  pid_t child;
+  int restored;
+  int status;
+
+  if (g_console_restore_attempted)
+    return 0;
+  g_console_restore_attempted = 1;
+  restored = console_restore();
+  if (restored > 0 || geteuid() == 0 || g_console_self_fd < 0)
+    return restored;
+
+  sudo_path = console_sudo_path();
+  if (!sudo_path)
+    return 0;
+  if (snprintf(self_fd_path, sizeof(self_fd_path), "/proc/%ld/fd/%d",
+               (long)getpid(), g_console_self_fd) <= 0)
+    return 0;
+  child = fork();
+  if (child < 0)
+    return 0;
+  if (child == 0) {
+    char *const arguments[] = {(char *)sudo_path, (char *)"-n",
+                               self_fd_path, (char *)"--restore-console",
+                               NULL};
+    execv(sudo_path, arguments);
+    _exit(127);
+  }
+  while (waitpid(child, &status, 0) < 0) {
+    if (errno != EINTR)
+      return 0;
+  }
+  return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 1 : 0;
+}
+
 /* atexit() so' aceita void(void) */
-static void console_restore_atexit(void) { (void)console_restore(); }
+static void console_restore_atexit(void) { (void)console_restore_owned(); }
 
 /* Saida terminal, sempre com o console devolvido ao dono. */
 static void kotor_exit_now(int status) {
-  console_restore();
+  (void)console_restore_owned();
   fflush(NULL);
   _exit(status);
 }
@@ -406,16 +475,17 @@ typedef void (*lifecycle_fn)(void *env, void *obj);
 int main(int argc, char *argv[]) {
   /* Modo de servico: devolver o console e sair.  Existe porque o ioctl
    * KDSKBMODE exige privilegio -- medido na ArkOS, o jogo rodando como usuario
-   * comum leva EPERM e nao consegue se restaurar.  O launcher chama isto com o
-   * sudo do CFW.  E' mais portavel que depender do `kbd_mode` (que recusa sair
-   * de K_OFF sem -f e nao toca no KDSETMODE) e nao acrescenta dependencia:
-   * o binario ja' esta la'. */
+   * comum leva EPERM e nao consegue se restaurar. O processo principal usa
+   * este mesmo modo por sudo -n quando necessario, sem wrapper intermediario.
+   * E' mais portavel que depender do `kbd_mode` (que recusa sair de K_OFF sem
+   * -f e nao toca no KDSETMODE). */
   if (argc > 1 && strcmp(argv[1], "--restore-console") == 0) {
     const int n = console_restore();
     printf("console devolvido em %d tty(s)\n", n);
     return n > 0 ? 0 : 1;
   }
   (void)argc; (void)argv;
+  console_restore_helper_init();
   setvbuf(stderr, NULL, _IONBF, 0);
   install_crash_handler();
   install_terminate_handlers();
@@ -425,6 +495,29 @@ int main(int argc, char *argv[]) {
    * e so' quando a SDL chegou a inicializar o caminho evdev. */
   atexit(console_restore_atexit);
   debugPrintf("=== Star Wars: KOTOR -> Mali-450 (Linux/SDL2/GLES2) ===\n");
+
+  /* Defaults owned by this exact adapter. Generic firmware selection, ARMHF
+   * audio paths and controller database discovery remain nxcompat policy. */
+  (void)setenv("KOTOR_HIGH_RES", "1", 0);
+  (void)setenv("KOTOR_FMOD_OPENSL", "1", 0);
+  if (!getenv("KOTOR_SYSVOL") &&
+      (access("/var/run/batocera-pending-volume", F_OK) == 0 ||
+       access("/userdata/system/batocera.conf", F_OK) == 0))
+    (void)setenv("KOTOR_SYSVOL", "1", 0);
+
+  char game_dir[PATH_MAX];
+  const char *configured_game_dir = getenv("NXCOMPAT_GAME_DIR");
+  if (!configured_game_dir || configured_game_dir[0] != '/') {
+    if (!getcwd(game_dir, sizeof(game_dir))) {
+      fprintf(stderr, "FATAL: cannot resolve game directory\n");
+      return 1;
+    }
+    configured_game_dir = game_dir;
+  }
+  if (kotor_framework_preflight(configured_game_dir) != 0) {
+    fprintf(stderr, "FATAL: NextOS framework preflight failed\n");
+    return 1;
+  }
 
   detect_screen_geometry();
 
@@ -442,12 +535,18 @@ int main(int argc, char *argv[]) {
   jni_init();
 
   /* dependency order: leaves first, each becomes a symbol source for the next */
-  if (load_module("libLzmaLib.so",     8,  1) < 0) return 1;
-  if (load_module("libminiz.so",       8,  1) < 0) return 1;
-  if (load_module("libfreetype.so",    16, 1) < 0) return 1;
-  if (load_module("libfmod.so",        24, 1) < 0) return 1;
+  if (load_module("libLzmaLib.so",     8,  1) < 0 ||
+      kotor_framework_android_module_initialized(0u) != 0) return 1;
+  if (load_module("libminiz.so",       8,  1) < 0 ||
+      kotor_framework_android_module_initialized(1u) != 0) return 1;
+  if (load_module("libfreetype.so",    16, 1) < 0 ||
+      kotor_framework_android_module_initialized(2u) != 0) return 1;
+  if (load_module("libfmod.so",        24, 1) < 0 ||
+      kotor_framework_android_module_initialized(3u) != 0 ||
+      kotor_framework_android_module_jni(3u) != 0) return 1;
   load_module("libhidapi.so",          8,  1);   /* optional (native SDL handles pads) */
-  if (load_module("libandroid_port.so",32, 1) < 0) return 1;
+  if (load_module("libandroid_port.so",32, 1) < 0 ||
+      kotor_framework_android_module_initialized(4u) != 0) return 1;
   kotor_set_android_compressed_tex(
       (void *)so_find_addr_safe("android_port_glCompressedTexImage2D"));
   /* FindFirstFileA/FindNextFileA fakes reportam fim de enumeracao no
@@ -478,7 +577,8 @@ int main(int argc, char *argv[]) {
       (void *)so_find_addr_safe(
           "_ZN15FModAudioSystem26GetChannelPlaybackPositionEm"));
   kotor_install_fmod_audio_system_hooks(g_comb, g_comb_n);
-  if (load_module(SO_NAME,             96, 1) < 0) return 1;
+  if (load_module(SO_NAME,             96, 1) < 0 ||
+      kotor_framework_android_module_initialized(5u) != 0) return 1;
 
   debugPrintf("all modules loaded (%d combined symbols)\n", g_comb_n);
 
@@ -512,10 +612,14 @@ int main(int argc, char *argv[]) {
     debugPrintf("nativeCreateMutex()\n");
     createMutex(fake_env, (void *)0x41435431);
   }
+  if (kotor_framework_android_activity_created() != 0)
+    return 1;
   if (onResume) {
     debugPrintf("nativeOnResume()\n");
     onResume(fake_env, (void *)0x41435431);
   }
+  if (kotor_framework_android_resumed() != 0)
+    return 1;
 
   /* Aspyr Java handshake: mount the OBBs (ObbFile indexes the zip). */
   if (mountObb && access(OBB_MAIN, R_OK) == 0) {
@@ -531,7 +635,11 @@ int main(int argc, char *argv[]) {
 
   char *av[] = { (char *)"kotor", NULL };
   debugPrintf("calling SDL_main...\n");
-  int rc = sdl_main(1, av);
+  int rc = 1;
+  if (kotor_framework_run_delegated(sdl_main, 1, av, &rc) != 0) {
+    fprintf(stderr, "FATAL: delegated SDL_main contract failed\n");
+    return 1;
+  }
   g_sdl_main_returned = 1;
   debugPrintf("SDL_main returned %d\n", rc);
 
@@ -543,7 +651,8 @@ int main(int argc, char *argv[]) {
   start_shutdown_deadline();
   /* logado para o teste de campo poder PROVAR a devolucao (um `open` que passa
    * num pty nao restaura nada; so' o ioctl conta) */
-  debugPrintf("console devolvido em %d tty(s)\n", console_restore());
+  debugPrintf("console devolvido em %d caminho(s)\n",
+              console_restore_owned());
   kotor_exit_now(rc);
   return rc; /* inalcancavel */
 }

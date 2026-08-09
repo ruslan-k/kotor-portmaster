@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "opensles_shim.h"
+#include "kotor_framework.h"
 #include "so_util.h"
 #include "util.h"
 
@@ -38,7 +39,7 @@
  * estado do sistema -- nao chegam no nosso stream.  A resposta certa ali e'
  * ganho por software seguindo o volume do sistema.
  *
- * OPT-IN (KOTOR_SYSVOL=1, ligado pelo run.sh so' quando detecta batocera/
+ * OPT-IN (KOTOR_SYSVOL=1, ligado pelo adapter so' quando detecta batocera/
  * Knulli): nos devices em que o volume e' do sistema (pulse/softvol) isto
  * atenuaria em dobro.
  */
@@ -780,6 +781,7 @@ static void ensure_audio_initialized(void) {
   debugPrintf("opensles_shim: SDL audio opened: driver=%s %dHz %dch fmt=0x%x %d samples\n",
               SDL_GetCurrentAudioDriver(), have.freq, have.channels,
               (unsigned)have.format, have.samples);
+  kotor_framework_observe_audio(g_audio_dev, &have);
   SDL_PauseAudioDevice(g_audio_dev, 0);
   g_pump_running = 1;
   pthread_create(&g_pump_thread, NULL, pump_thread_main, NULL);

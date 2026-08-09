@@ -11,59 +11,75 @@
 # Este aqui produz o ELF EXTERNO com teto GLIBC_2.30.
 #
 # Run (host):
-#   ./build_buster_arkos.sh
-set -e
+#   ./build_universal.sh
+set -euo pipefail
 
 CC=arm-linux-gnueabihf-gcc
 NM=arm-linux-gnueabihf-nm
 OD=arm-linux-gnueabihf-objdump
 REPO=/repo
 SR=/sysroot
+OUTPUT=kotor-nextos
+BUILDER_IMAGE=codboz-armhf-builder:debian-buster
+BUILDER_IMAGE_ID=sha256:58e229c82e8270fd69b0c307654e31793b781218884ce868844597ec4b8c9fef
+export LC_ALL=C
+export TZ=UTC
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1785628800}
 
 if [ ! -d "$REPO" ]; then
   # fora do container: sobe o docker com o repo e o sysroot NextOS montados
   cd "$(dirname "$0")"
-  HOSTSR=$(ls -d ~/NextOS-Elite-Edition/build*Amlogic-old*/toolchain/*gnueabihf/sysroot 2>/dev/null | head -1)
+  HOSTSR=$(find -H "$HOME/NextOS-Elite-Edition" -maxdepth 5 -type d \
+    -path '*Amlogic-old*/toolchain/*gnueabihf/sysroot' -print | sort -V | tail -1)
   [ -d "$HOSTSR" ] || { echo "sysroot armhf (headers SDL2/EGL/GLES) nao encontrado"; exit 1; }
+  ACTUAL_IMAGE_ID=$(docker image inspect "$BUILDER_IMAGE" --format '{{.Id}}')
+  [ "$ACTUAL_IMAGE_ID" = "$BUILDER_IMAGE_ID" ] || {
+    echo "imagem ARMHF mudou: $ACTUAL_IMAGE_ID"; exit 1;
+  }
   echo "sysroot headers: $HOSTSR"
-  exec docker run --rm -v "$PWD":/repo -v "$HOSTSR":/sysroot:ro \
-       debian:buster bash "/repo/$(basename "$0")" "$@"
+  exec docker run --rm --network none \
+       -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" -e LC_ALL=C -e TZ=UTC \
+       -e KOTOR_HOST_UID="$(id -u)" -e KOTOR_HOST_GID="$(id -g)" \
+       -v "$PWD":/repo -v "$HOSTSR":/sysroot:ro \
+       "$BUILDER_IMAGE_ID" bash "/repo/$(basename "$0")" "$@"
 fi
 
-if ! command -v "$CC" >/dev/null 2>&1; then
-  export DEBIAN_FRONTEND=noninteractive
-  printf 'deb http://archive.debian.org/debian buster main\n' > /etc/apt/sources.list
-  printf 'deb http://archive.debian.org/debian-security buster/updates main\n' >> /etc/apt/sources.list
-  apt-get -o Acquire::Check-Valid-Until=false update -qq >/dev/null
-  apt-get install -y -qq gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
-                        binutils-arm-linux-gnueabihf >/dev/null
-fi
+command -v "$CC" >/dev/null 2>&1 || {
+  echo "toolchain ARMHF ausente na imagem fixada"; exit 1;
+}
 
 echo "CC: $($CC --version | head -1)"
 cd "$REPO"
 
-# "input": rebuilda SO o normalizador de pad, mantendo o kotor-universal
-# aprovado byte-identico (regra do release 1.0.2).
-if [ "${1:-}" = "input" ]; then
-  STUB=$(mktemp -d); trap 'rm -rf "$STUB"' EXIT
-  $CC -march=armv7-a -mfpu=neon -mfloat-abi=hard -D_GNU_SOURCE \
-      -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
-      -O2 -fPIC -c src/kotor_input.c -o "$STUB/kotor_input.o"
-  $NM --undefined-only "$STUB/kotor_input.o" | awk '{print $NF}' | sort -u | \
-      grep -E '^SDL_' | sed 's/.*/void &(void){}/' > "$STUB/sdl.c"
-  $CC -shared -fPIC -nostdlib -Wl,-soname,libSDL2-2.0.so.0 \
-      "$STUB/sdl.c" -o "$STUB/libSDL2.so"
-  $CC -march=armv7-a -mfpu=neon -mfloat-abi=hard -D_GNU_SOURCE \
-      -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
-      -O2 -fPIC -shared -Wl,-soname,libkotor_input.so \
-      -o libkotor_input-universal.so src/kotor_input.c -L"$STUB" -ldl -lSDL2
-  MAXV=$($OD -T libkotor_input-universal.so | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
-  echo "BUSTER BUILD OK -> libkotor_input-universal.so (glibc max = $MAXV)"
-  exit 0
-fi
-
 SRCS="src/main.c src/imports.c src/so_util.c src/util.c src/error.c \
-      src/pthr.c src/libc_shim.c src/softfp_shim.c src/opensles_shim.c src/jni_fake.c"
+      src/pthr.c src/libc_shim.c src/softfp_shim.c src/opensles_shim.c \
+      src/jni_fake.c src/kotor_input.c src/kotor_framework.c \
+      framework/nxloader/src/nxloader.c \
+      framework/nxloader/src/nxloader_elf32.c \
+      framework/nxloader/src/nxloader_elf64.c \
+      framework/nxloader/src/nxloader_hooks.c \
+      framework/nxloader/src/nxloader_protect.c \
+      framework/nxloader/src/nxloader_registry.c \
+      framework/nxcompat/src/nxcompat.c \
+      framework/nxcompat/src/nxcompat_backend.c \
+      framework/nxcompat/src/nxcompat_graphics.c \
+      framework/nxcompat/src/nxcompat_probe.c \
+      framework/nxcompat/src/nxcompat_plan.c \
+      framework/nxcompat/src/nxcompat_receipts.c \
+      framework/nxcompat/src/nxcompat_registry.c \
+      framework/nxcompat/src/nxcompat_report.c \
+      framework/nxgl/src/nxgl_diagnostics.c \
+      framework/nxgl/src/nxgl_logic.c \
+      framework/nxgl/src/nxgl_metrics.c \
+      framework/nxgl/src/nxgl_present.c \
+      framework/nxgl/src/nxgl_sdl2.c \
+      framework/nxgl/src/nxgl_nxcompat.c \
+      framework/nxinput/src/nxinput.c \
+      framework/nxinput/src/nxinput_core.c \
+      framework/nxinput/src/nxinput_nxcompat.c \
+      framework/nxaudio/src/nxaudio.c \
+      framework/nxandroid/src/nxandroid.c \
+      framework/nxandroid/src/nxandroid_imports.c"
 
 OBJDIR=$(mktemp -d); STUB=$(mktemp -d)
 trap 'rm -rf "$OBJDIR" "$STUB"' EXIT
@@ -72,9 +88,15 @@ trap 'rm -rf "$OBJDIR" "$STUB"' EXIT
 #    sysroot NextOS so resolvem SDL2/EGL/GLES (buster nao os tem).
 OBJS=""
 for f in $SRCS; do
-  o="$OBJDIR/$(basename "$f").o"
+  o="$OBJDIR/$(printf '%s' "$f" | tr '/.' '__').o"
   $CC -std=gnu11 -march=armv7-a -mfpu=neon -mfloat-abi=hard \
       -D_GNU_SOURCE -Isrc \
+      -Iframework/nxloader/include -Iframework/nxloader/src \
+      -Iframework/nxcompat/include -Iframework/nxcompat/src \
+      -Iframework/nxgl/include -Iframework/nxgl/src \
+      -Iframework/nxinput/include -Iframework/nxinput/src \
+      -Iframework/nxaudio/include \
+      -Iframework/nxandroid/include -Iframework/nxandroid/src \
       -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
       -O2 -fPIC -fno-omit-frame-pointer \
       -Wno-int-conversion -Wno-incompatible-pointer-types \
@@ -94,18 +116,17 @@ gen '^gl[A-Z]' > "$STUB/gl.c";   $CC -shared -fPIC -nostdlib -Wl,-soname,libGLES
 
 # 3) link final. NAO-PIE (Type: EXEC, igual ao binario validado no Mali-450) +
 #    --export-dynamic (o so-loader resolve simbolos a partir do executavel).
-$CC -no-pie -Wl,--export-dynamic -Wl,--no-as-needed -o kotor-universal $OBJS \
-    -L"$STUB" -lSDL2 -lEGL -lGLESv2 -ldl -lm -lpthread -lstdc++
+$CC -no-pie -Wl,--export-dynamic -Wl,--no-as-needed -o "$OUTPUT" $OBJS \
+    -L"$STUB" -L/usr/arm-linux-gnueabihf/lib \
+    -lSDL2 -lEGL -lGLESv2 -ldl -lm -lpthread -Wl,-l:libstdc++.so.6
 
-# normalizador de pad cru (mesmo teto de glibc)
-$CC -march=armv7-a -mfpu=neon -mfloat-abi=hard -D_GNU_SOURCE \
-    -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
-    -O2 -fPIC -shared -Wl,-soname,libkotor_input.so \
-    -o libkotor_input-universal.so src/kotor_input.c -L"$STUB" -ldl -lSDL2
-
-for b in kotor-universal libkotor_input-universal.so; do
+for b in "$OUTPUT"; do
   MAXV=$($OD -T "$b" 2>/dev/null | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
   echo "BUSTER BUILD OK -> $b"
   echo "  $(arm-linux-gnueabihf-readelf -h "$b" | grep -E 'Type:|Machine:' | tr -s ' ' | tr '\n' ' ')"
   echo "  glibc max = $MAXV   (variante externa: <= GLIBC_2.30)"
 done
+
+if [ -n "${KOTOR_HOST_UID:-}" ] && [ -n "${KOTOR_HOST_GID:-}" ]; then
+  chown "$KOTOR_HOST_UID:$KOTOR_HOST_GID" "$OUTPUT" 2>/dev/null || true
+fi

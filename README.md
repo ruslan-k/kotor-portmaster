@@ -28,9 +28,17 @@ extracts, validates and installs everything on first launch.
 | R36S / R36T (ArkOS, RK3326, Mali-G31) | validated physically |
 | Other AArch64 CFWs with 32-bit GL stack | untested — capability-detected, reports welcome |
 
-The public runtime requires at most `GLIBC_2.27` and a 32-bit ARM (armhf)
+The public runtime requires at most `GLIBC_2.28` and a 32-bit ARM (armhf)
 EGL/GLES2 stack on the device. Resolution is read from the real display
 (DRM connector → fbdev), never hard-coded.
+
+The release uses the complete NextOS framework without replacing the game's
+native flow: `nxbootstrap` performs capability-based launch and extraction;
+`nxcompat`, `nxloader` and `nxandroid` validate the host, guest ELFs and
+lifecycle order; `nxgl`, `nxaudio` and `nxinput` publish evidence from the
+window, audio device and controller that KOTOR actually opened. The graphics
+bridge observes the engine-owned context and never creates a second window or
+GL context.
 
 ### Installation
 
@@ -66,9 +74,9 @@ regular controller database plus the PortMaster profile.
 ./build_universal.sh     # Debian Buster cross build, GLIBC <= 2.30 ceiling
 ```
 
-Produces the ARMHF `kotor-universal` loader and `libkotor_input-universal.so`.
-The NextOS-native build (current glibc) is a separate artifact and is not part
-of the universal package.
+Produces one ARMHF executable, `kotor-nextos`. Controller normalization and
+the framework are linked into that executable; there is no preload library and
+the release contains no `run.sh` compatibility layer.
 
 ### Runtime settings
 
@@ -89,7 +97,11 @@ of the universal package.
 - `src/softfp_shim.c` — softfp-to-hardfp libm/GLES2 calls.
 - `src/jni_fake.c` — minimal JavaVM/JNIEnv and Android activity values.
 - `src/opensles_shim.c` — OpenSL buffer queues and MP3 streams over SDL audio.
-- `src/kotor_input.c` — per-pad raw joystick normalization profiles.
+- `src/kotor_input.c` — linked per-pad raw joystick normalization profiles.
+- `src/kotor_framework.c` — capability probe, guest/lifecycle validation and
+  runtime graphics/audio/input receipts.
+- `framework/` — pinned framework sources used by the reproducible build.
+- `nxport.json` / `nxbootstrap.sh` — declarative PortMaster launch contract.
 
 ### Licenses
 
@@ -121,9 +133,16 @@ embutido extrai, valida e instala tudo na primeira abertura.
 | R36S / R36T (ArkOS, RK3326, Mali-G31) | validado fisicamente |
 | Outros CFWs AArch64 com stack GL 32-bit | não testado — detecção por capacidade; relatos são bem-vindos |
 
-O runtime público exige no máximo `GLIBC_2.27` e um stack EGL/GLES2 ARM
+O runtime público exige no máximo `GLIBC_2.28` e um stack EGL/GLES2 ARM
 32-bit (armhf) no aparelho. A resolução é lida do display real (conector DRM →
 fbdev), nunca cravada.
+
+A release usa o framework NextOS completo sem substituir o fluxo nativo do
+jogo: `nxbootstrap` faz a inicialização e extração por capacidades;
+`nxcompat`, `nxloader` e `nxandroid` validam host, ELFs e ciclo de vida;
+`nxgl`, `nxaudio` e `nxinput` publicam provas da janela, áudio e controle que o
+próprio KOTOR abriu. A ponte gráfica apenas observa o contexto da engine e
+nunca cria uma segunda janela ou contexto GL.
 
 ### Instalação
 
@@ -148,6 +167,10 @@ usam o banco normal do SDL mais o perfil do PortMaster.
 ```bash
 ./build_universal.sh     # cross-build Debian Buster, teto GLIBC <= 2.30
 ```
+
+O resultado é um único executável ARMHF, `kotor-nextos`, com normalização de
+controles e framework ligados estaticamente. O ZIP não usa `run.sh` nem
+biblioteca de preload.
 
 ### Licenças
 
