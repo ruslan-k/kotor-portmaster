@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.1 — 2026-08-09 (branch claude)
+
+- Replaced the generated giant launcher + nxbootstrap bash library with the
+  single small PortMaster-canonical launcher produced by nxbootstrap 0.6.0
+  (Limbo shape, 88 lines): official controlfolder chain plus the
+  EmuELEC/NextOS path, control.txt + mod_CFW + get_controls, GAMEDIR from
+  $directory with script-relative fallback, plain log.txt with no
+  FAT-hostile gates, ESUDO exec-bit restore, NXExtract phase (both fleet
+  layouts), armhf library and 32-bit audio module blocks, pad mapping
+  export, pm_platform_helper, foreground game, pm_finish.
+- run.sh and the bash runtime library are forbidden and absent; robustness
+  (instance lock, payload gate, capability preflight) lives in the loader
+  ELF where it already ran.
+- KOTOR-specific pieces move to kotor/port-env.sh, sourced by the launcher:
+  glibc-based runtime selection, the pad-normalizer BIN_PRELOAD, the OpenSL
+  and high-res defaults and the extra external pad mappings.
+- Motivation: the muOS RG40XX-H field report on 1.1.0 failed with no log at
+  all; the library's FAT-hostile logging gates can die mute before any file
+  exists. The new launcher writes log.txt unconditionally and every failure
+  path speaks.
+
 ## 1.1.0
 
 - Integrated the complete NextOS runtime framework while preserving KOTOR's

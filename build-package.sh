@@ -42,7 +42,7 @@ put() {
 
 put 0755 "$PORT_DIR/Star Wars KOTOR.sh" "Star Wars KOTOR.sh"
 put 0755 "$BINARY" "kotor/kotor-nextos"
-put 0644 "$PORT_DIR/nxbootstrap.sh" "kotor/nxbootstrap.sh"
+put 0644 "$PORT_DIR/port-env.sh" "kotor/port-env.sh"
 put 0644 "$PORT_DIR/nxport.json" "kotor/nxport.json"
 put 0644 "$PORT_DIR/extractor.json" "kotor/extractor.json"
 put 0644 "$PORT_DIR/nxextract-version.txt" "kotor/nxextract-version.txt"
@@ -117,18 +117,22 @@ done < <(find "$STAGE" -type f -print0)
 [[ $(find "$STAGE" -type f -name 'kotor-*' -perm /111 | wc -l) -eq 1 ]] ||
   fail "o pacote deve conter um unico runtime KOTOR"
 
-for script in "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/nxbootstrap.sh" \
+for script in "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/port-env.sh" \
               "$STAGE/kotor/nxextract/nxextract-runtime-env.sh" \
               "$STAGE/kotor/nxextract/run-extractor.sh"; do
   bash -n "$script"
 done
 
+launcher_lines=$(wc -l < "$STAGE/Star Wars KOTOR.sh")
+(( launcher_lines <= 100 )) ||
+  fail "launcher visivel cresceu ($launcher_lines linhas): padrao e pequeno"
+
 if grep -IRnE '(^|[[:space:]])(setsid|systemctl[[:space:]]+(stop|mask|restart)|pkill)([[:space:]]|$)' \
-    "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/nxbootstrap.sh"; then
+    "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/port-env.sh"; then
   fail "launcher contem ciclo de vida proibido"
 fi
 if grep -IRnE '^[[:space:]]*(export[[:space:]]+)?SDL_(VIDEO|AUDIO)DRIVER=' \
-    "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/nxbootstrap.sh"; then
+    "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/port-env.sh"; then
   fail "launcher fixou backend SDL"
 fi
 
