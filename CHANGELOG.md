@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.2 — 2026-08-10
+
+- Updated the self-contained launcher to `nxbootstrap` 0.6.2. NXExtract now
+  receives the physical game directory and the regular in-port
+  `kotor/extractor.json` explicitly, preventing a stale or external inherited
+  recipe path from breaking installation on ROCKNIX-style layouts.
+- Added the standard visible `NXPORT_LANGUAGE` selector. The adapter maps
+  `en`, `fr`, `it`, `de`, `es` and `pl` to the exact language IDs requested by
+  Aspyr's original `KOTOR.getCurrentLanguage()` JNI flow; invalid values fall
+  back to English.
+- Consolidated every firmware on one low-glibc `kotor-nextos` runtime and
+  linked controller normalization into it. The old host-glibc binary branch
+  and optional input preload can no longer select different behavior between
+  devices.
+- Synchronized the approved framework sources, including capability-driven
+  EGL-config evidence and `nxgl` 0.2.1 provider preservation. The game's
+  constructors, `JNI_OnLoad`, Android lifecycle, OBB mount and `SDL_main`
+  sequence remain unchanged.
+- Added release gates that regenerate and compare the launcher/manifest,
+  exercise the language map and audit every packaged Linux ELF against the
+  public `GLIBC_2.30` ceiling.
+
 ## 1.1.1 — 2026-08-09 (branch claude)
 
 - Replaced the generated giant launcher + nxbootstrap bash library with the

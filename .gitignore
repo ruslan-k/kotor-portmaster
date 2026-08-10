@@ -30,3 +30,7 @@ saves/
 .lockfile
 .lock/
 dist/
+
+# Artefatos locais dos validadores Python
+__pycache__/
+*.pyc

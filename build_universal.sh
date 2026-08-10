@@ -7,8 +7,8 @@
 # armhf nao-PIE, so-loader resolvendo simbolos a partir do executavel, SDL2/EGL/
 # GLESv2 reais vindos do firmware em runtime e substituidos por stubs no link.
 #
-# O build.sh continua sendo o artefato NextOS (sysroot corrente, glibc alta).
-# Este aqui produz o ELF EXTERNO com teto GLIBC_2.30.
+# Este é o único runtime público: um ELF ARMHF de baixa glibc usado por todos
+# os firmwares suportados, com teto GLIBC_2.30.
 #
 # Run (host):
 #   ./build_universal.sh
@@ -53,7 +53,8 @@ cd "$REPO"
 
 SRCS="src/main.c src/imports.c src/so_util.c src/util.c src/error.c \
       src/pthr.c src/libc_shim.c src/softfp_shim.c src/opensles_shim.c \
-      src/jni_fake.c src/kotor_input.c src/kotor_framework.c \
+      src/jni_fake.c src/kotor_language.c src/kotor_input.c \
+      src/kotor_framework.c \
       framework/nxloader/src/nxloader.c \
       framework/nxloader/src/nxloader_elf32.c \
       framework/nxloader/src/nxloader_elf64.c \
@@ -124,7 +125,7 @@ for b in "$OUTPUT"; do
   MAXV=$($OD -T "$b" 2>/dev/null | grep -oE 'GLIBC_[0-9.]+' | sort -uV | tail -1)
   echo "BUSTER BUILD OK -> $b"
   echo "  $(arm-linux-gnueabihf-readelf -h "$b" | grep -E 'Type:|Machine:' | tr -s ' ' | tr '\n' ' ')"
-  echo "  glibc max = $MAXV   (variante externa: <= GLIBC_2.30)"
+  echo "  glibc max = $MAXV   (runtime publico: <= GLIBC_2.30)"
 done
 
 if [ -n "${KOTOR_HOST_UID:-}" ] && [ -n "${KOTOR_HOST_GID:-}" ]; then

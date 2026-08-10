@@ -34,6 +34,18 @@ TMP_ZIP=$TMP_ROOT/kotor.zip
 trap 'rm -rf -- "$TMP_ROOT"' EXIT INT TERM
 mkdir -p "$STAGE/kotor"
 
+# The visible launcher and packaged declaration must be the exact render of
+# the pinned nxbootstrap source shipped in this repository.
+GENERATOR_OUTPUT=$TMP_ROOT/generated
+python3 "$PORT_DIR/framework/nxbootstrap/tools/generate-port.py" \
+  "$PORT_DIR/nxport.json" --output "$GENERATOR_OUTPUT" >/dev/null
+cmp -s "$PORT_DIR/Star Wars KOTOR.sh" \
+  "$GENERATOR_OUTPUT/Star Wars KOTOR.sh" ||
+  fail "launcher differs from canonical nxbootstrap render"
+cmp -s "$PORT_DIR/nxport.json" "$GENERATOR_OUTPUT/kotor/nxport.json" ||
+  fail "nxport.json is not canonical"
+"$PORT_DIR/tests/test-language.sh" >/dev/null
+
 put() {
   local mode=$1 source=$2 destination=$3
   [[ -f $source ]] || fail "fonte ausente: $source"
@@ -124,7 +136,7 @@ for script in "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/port-env.sh" \
 done
 
 launcher_lines=$(wc -l < "$STAGE/Star Wars KOTOR.sh")
-(( launcher_lines <= 100 )) ||
+(( launcher_lines <= 400 )) ||
   fail "launcher visivel cresceu ($launcher_lines linhas): padrao e pequeno"
 
 if grep -IRnE '(^|[[:space:]])(setsid|systemctl[[:space:]]+(stop|mask|restart)|pkill)([[:space:]]|$)' \

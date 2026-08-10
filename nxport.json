@@ -5,6 +5,17 @@
   "executable": "kotor-nextos",
   "home_mode": "port",
   "id": "kotor",
+  "language": {
+    "default": "en",
+    "supported": [
+      "en",
+      "fr",
+      "it",
+      "de",
+      "es",
+      "pl"
+    ]
+  },
   "launcher_name": "Star Wars KOTOR.sh",
   "nxextract": {
     "mode": "yes",
@@ -18,6 +29,7 @@
     "graphics.window",
     "graphics.gles2",
     "graphics.egl",
+    "graphics.egl-config",
     "graphics.drawable",
     "audio.output-open",
     "input.controller-mapping",

@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "config.h"
+#include "kotor_language.h"
 #include "util.h"
 #include "jni_fake.h"
 
@@ -103,6 +104,17 @@ static void *call_object(const char *name, va_list va) {
 static void call_void(const char *name, va_list va) { (void)name; (void)va; }
 static juint call_int(const char *name) {
   if (!strcmp(name, "GetScreenHeightPixel")) return (juint)screen_height;
+  if (!strcmp(name, "getCurrentLanguage")) {
+    const char *code = getenv("NXPORT_LANGUAGE");
+    const juint language = (juint)kotor_language_id_from_code(code);
+    static int logged;
+    if (!logged) {
+      debugPrintf("KOTOR language=%s native-id=%u\n",
+                  code && *code ? code : "en", language);
+      logged = 1;
+    }
+    return language;
+  }
   if (strstr(name, "ConnectionState")) return 2; /* CONNECTED */
   return 0;
 }
