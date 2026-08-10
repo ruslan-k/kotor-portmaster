@@ -1,0 +1,17 @@
+{
+  "attr": {
+    "arch": [
+      "armhf",
+      "aarch64"
+    ],
+    "min_glibc": "2.28",
+    "title": "Star Wars: Knights of the Old Republic"
+  },
+  "items": [
+    "Star Wars KOTOR.sh",
+    "kotor/"
+  ],
+  "items_opt": [],
+  "name": "kotor.zip",
+  "version": 1
+}
