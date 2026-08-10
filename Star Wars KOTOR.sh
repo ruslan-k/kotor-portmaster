@@ -25,6 +25,9 @@ fi
 
 GAMEDIR="/$directory/ports/kotor"
 [ -d "$GAMEDIR" ] || GAMEDIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)/kotor"
+# Canonical path: CFWs reach ports through symlinks (/roms -> /storage/roms)
+# and NXExtract's containment checks compare real paths.
+GAMEDIR="$(cd "$GAMEDIR" 2>/dev/null && pwd -P)" || exit 1
 cd "$GAMEDIR" || exit 1
 
 [ -s "$GAMEDIR/log.txt" ] && mv -f "$GAMEDIR/log.txt" "$GAMEDIR/log.prev.txt" 2>/dev/null
