@@ -12,15 +12,11 @@ PORT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd -P)
 REPO_ROOT=$PORT_DIR
 NXRELEASE="$PORT_DIR/framework/nxrelease/nxrelease.py"
 NXRELEASE_VERSION=0.2.5
-# Vendored copy, deliberately ahead of the monorepo's: this port ships
-# nxbootstrap 0.6.2 while nxrelease 0.2.5 was frozen against 0.6.1, so the
-# copy carries three narrow adjustments (port-env.sh read path on the validate
-# side, the additive nxport 'language' field, and the 0.6.2 NXExtract recipe
-# line). Bumping the monorepo is a separate job; never revert this port to 0.6.1.
-NXRELEASE_SHA256=0cdeabc0d1ca46e63e868517b682d24ea9b138a21af274c377c19187cb67e262
+# Exact canonical nxrelease 0.2.5 source shared with nxbootstrap 0.6.3.
+NXRELEASE_SHA256=b054af2d705f8c4505eee56c6d25a211c359122535eaa3a2ed9e42a1460ef336
 MANIFEST="$PORT_DIR/nxrelease.json"
 DESTINATION=${1:-"$PORT_DIR/.build/release"}
-ARCHIVE_NAME=KOTOR.NextOS-v1.1.3.zip
+ARCHIVE_NAME=KOTOR.NextOS-v1.1.4.zip
 
 fail() {
   printf 'kotor package error: %s\n' "$*" >&2

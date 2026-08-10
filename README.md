@@ -47,7 +47,7 @@ GL context.
 2. Put your APK and OBB cache (`.apk` + `.zip`/`.obb` files) inside
    `ports/kotor/gamedata/`.
 3. Optional: choose the game language in the visible `Star Wars KOTOR.sh`
-   launcher by changing `NXPORT_LANGUAGE=${NXPORT_LANGUAGE:-en}`. Supported
+   launcher by changing `GAME_LANGUAGE="en"`. Supported
    codes are `en`, `fr`, `it`, `de`, `es` and `pl`.
 4. Launch **Star Wars KOTOR** from the frontend. NXExtract runs once,
    validates your files by content (not by filename) and installs the payload.
@@ -85,7 +85,8 @@ the release contains no `run.sh` compatibility layer.
 
 | Variable | Purpose |
 |---|---|
-| `NXPORT_LANGUAGE` | Game language: `en`, `fr`, `it`, `de`, `es` or `pl` |
+| `GAME_LANGUAGE` | Visible launcher setting: `en`, `fr`, `it`, `de`, `es` or `pl` |
+| `NXPORT_LANGUAGE` | Optional environment override using the same codes |
 | `KOTOR_W` / `KOTOR_H` | Manual resolution override (diagnostic only) |
 | `KOTOR_FMOD_OPENSL=1` | FMOD OpenSL output through the SDL bridge (default) |
 | `KOTOR_INPUT_REMAP=0` | Disable the built-in pad normalizer |
@@ -155,7 +156,7 @@ nunca cria uma segunda janela ou contexto GL.
 2. Coloque o APK e o cache OBB (`.apk` + `.zip`/`.obb`) dentro de
    `ports/kotor/gamedata/`.
 3. Opcional: escolha o idioma na linha
-   `NXPORT_LANGUAGE=${NXPORT_LANGUAGE:-en}` do launcher visível
+   `GAME_LANGUAGE="en"` do launcher visível
    `Star Wars KOTOR.sh`. Os códigos disponíveis são `en`, `fr`, `it`, `de`,
    `es` e `pl`.
 4. Abra **Star Wars KOTOR** pelo frontend. O NXExtract roda uma vez, valida

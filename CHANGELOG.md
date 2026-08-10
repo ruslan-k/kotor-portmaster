@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.4 — 2026-08-10
+
+- Consolidated the public launcher on the canonical `nxbootstrap` 0.6.3
+  source, including the BusyBox-compatible instance lock proven by Swordigo
+  on AmberELEC. The launcher no longer depends on GNU `stat -c`.
+- Moved the visible game selector to `GAME_LANGUAGE="en"`; the framework
+  validates it and exports `NXPORT_LANGUAGE` only to KOTOR's existing native
+  language adapter. Linux locale and NXExtract remain unchanged.
+- Synchronized the vendored release tools byte-for-byte with the canonical
+  framework and kept the approved single ARMHF low-glibc runtime.
+
 ## 1.1.2 — 2026-08-10
 
 - Updated the self-contained launcher to `nxbootstrap` 0.6.2. NXExtract now
