@@ -583,16 +583,14 @@ static void *pump_thread_main(void *arg) {
   return NULL;
 }
 
-static void sdl_audio_callback(void *userdata, Uint8 *stream, int len) {
-  (void)userdata;
-  g_audio_cb_tid = SDL_ThreadID();
-  memset(stream, 0, len);
-
-  int16_t *out = (int16_t *)stream;
-  int out_samples = len / (int)sizeof(int16_t);
-
+/* Mixes exactly out_samples int16 samples (out_samples <= SDL_AUDIO_SAMPLES*2).
+ * The SDL callback below walks the whole period in blocks of this size: on
+ * CFWs whose ALSA only opens with a larger period (RGB30/dArkOS negotiates
+ * 1024 frames against our 512), a single capped pass filled only the first
+ * half of every period and left the rest silent -- audible as choppy,
+ * delayed audio with ALSA underruns. */
+static void mix_block(int16_t *out, int out_samples) {
   static float mix_buf[SDL_AUDIO_SAMPLES * 2];
-  if (out_samples > SDL_AUDIO_SAMPLES * 2) out_samples = SDL_AUDIO_SAMPLES * 2;
   memset(mix_buf, 0, out_samples * sizeof(float));
 
   uint32_t out_frames = out_samples / 2;
@@ -755,6 +753,24 @@ static void sdl_audio_callback(void *userdata, Uint8 *stream, int len) {
     if (x > 32767.0f) x = 32767.0f;
     if (x < -32768.0f) x = -32768.0f;
     out[s] = (int16_t)x;
+  }
+}
+
+static void sdl_audio_callback(void *userdata, Uint8 *stream, int len) {
+  (void)userdata;
+  g_audio_cb_tid = SDL_ThreadID();
+  memset(stream, 0, len);
+
+  int16_t *out = (int16_t *)stream;
+  int remaining = len / (int)sizeof(int16_t);
+  while (remaining > 0) {
+    int chunk = remaining;
+    if (chunk > SDL_AUDIO_SAMPLES * 2) chunk = SDL_AUDIO_SAMPLES * 2;
+    chunk &= ~1; /* keep stereo frames whole */
+    if (chunk == 0) break;
+    mix_block(out, chunk);
+    out += chunk;
+    remaining -= chunk;
   }
 }
 
