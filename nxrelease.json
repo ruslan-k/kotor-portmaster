@@ -3,7 +3,7 @@
   "source_root": ".",
   "package": {
     "id": "kotor",
-    "version": "1.1.4",
+    "version": "1.1.5",
     "profile": "universal-portmaster",
     "launcher": "Star Wars KOTOR.sh",
     "launcher_chain": [
@@ -120,7 +120,7 @@
       "target": "Star Wars KOTOR.sh",
       "kind": "launcher",
       "mode": "0755",
-      "sha256": "9e2873c9a25715d3b0e9819b905f775964175421c5435ae88141e2ba3e0f89cf"
+      "sha256": "568df38353e5b6b0ae4340fd900a21d7ad3ff63e96e1a42970c9a835d75ee303"
     },
     {
       "source": "nxport.json",
@@ -170,7 +170,7 @@
       "target": "kotor/CHANGELOG.md",
       "kind": "payload",
       "mode": "0644",
-      "sha256": "e7f224d04b0918196e39c63d301c3f243b95b47da35b55721f62915ff7672252"
+      "sha256": "992a80c130896e7fc31ec8de75f187ff5e07b61a9350659b288f3054525dcf1c"
     },
     {
       "source": "NOTICE.md",
@@ -191,7 +191,7 @@
       "target": "kotor/version.txt",
       "kind": "payload",
       "mode": "0644",
-      "sha256": "2bde3ae39f59ee21201f87089cf7d215cf58ea437711e3d8e3e65fbc3078c798"
+      "sha256": "1c60df040a80b6d2e3f56442b17d127d8620cd773873e6e1353362f989b1deca"
     },
     {
       "source": "port-env.sh",

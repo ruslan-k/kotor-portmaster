@@ -13,10 +13,10 @@ REPO_ROOT=$PORT_DIR
 NXRELEASE="$PORT_DIR/framework/nxrelease/nxrelease.py"
 NXRELEASE_VERSION=0.2.5
 # Exact canonical nxrelease 0.2.5 source shared with nxbootstrap 0.6.3.
-NXRELEASE_SHA256=b054af2d705f8c4505eee56c6d25a211c359122535eaa3a2ed9e42a1460ef336
+NXRELEASE_SHA256=097ef954261d7e31fb4a759caf2ebda9be02f069b1968e3f7b379d92f51e732f
 MANIFEST="$PORT_DIR/nxrelease.json"
 DESTINATION=${1:-"$PORT_DIR/.build/release"}
-ARCHIVE_NAME=KOTOR.NextOS-v1.1.4.zip
+ARCHIVE_NAME=KOTOR.NextOS-v1.1.5.zip
 
 fail() {
   printf 'kotor package error: %s\n' "$*" >&2
@@ -65,5 +65,5 @@ python3 -B "$NXRELEASE" verify \
 
 printf 'KOTOR BYO RELEASE PACKAGE: %s\n' "$DESTINATION/$ARCHIVE_NAME"
 printf '%s\n' \
-  'physical_device_evidence=0 baseline_physical_release=0.2.1 proprietary_payload=0 guest_execution=0'
+  'physical_device_evidence=0 baseline_physical_release=1.1.4 proprietary_payload=0 guest_execution=0'
 sha256sum -- "$DESTINATION/$ARCHIVE_NAME"

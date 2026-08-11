@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.5 — 2026-08-10
+
+- Regenerated the self-contained launcher from canonical `nxbootstrap` 0.6.3
+  commit `9d08f03`. Instance-lock validation now uses portable `ls -Lldn`
+  metadata plus Bash `-ef` and no longer invokes the external `stat` command,
+  which is absent on some muOS images.
+- Preserved the approved ARMHF runtime, extraction recipe, native lifecycle,
+  controller path and visible `GAME_LANGUAGE` selector byte for byte.
+
 ## 1.1.4 — 2026-08-10
 
 - Consolidated the public launcher on the canonical `nxbootstrap` 0.6.3
