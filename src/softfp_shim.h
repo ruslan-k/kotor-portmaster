@@ -32,5 +32,6 @@ SF void sf_glVertexAttrib2f(unsigned i, float v0, float v1);
 SF void sf_glVertexAttrib3f(unsigned i, float v0, float v1, float v2);
 SF void sf_glVertexAttrib4f(unsigned i, float v0, float v1, float v2, float v3);
 SF void sf_sincosf(float x, float *s, float *c);
+SF void sf_sincos(double x, double *s, double *c);
 
 #endif

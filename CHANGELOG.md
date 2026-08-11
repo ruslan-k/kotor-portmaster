@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.6 — 2026-08-11
+
+- Fixed the SIGSEGV when the Taris escape turret section loads (crash right
+  after entering the Ebon Hawk, reported on RG34XX-SP/Knulli and reproduced
+  on ArkOS). The guest's double-precision `sincos` import was the single
+  libm entry point missing from the softfp bridge, so it resolved straight
+  to the hard-float host libm and the out-pointers were read from the wrong
+  registers, writing sine/cosine results through the raw bits of `x`. Added
+  the `sf_sincos` AAPCS wrapper next to the existing `sincosf` one; audited
+  every libm import of all seven guest modules against the bridge table and
+  `sincos` was the only gap.
+
 ## 1.1.5 — 2026-08-10
 
 - Regenerated the self-contained launcher from canonical `nxbootstrap` 0.6.3

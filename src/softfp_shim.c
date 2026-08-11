@@ -44,6 +44,7 @@ SF float  sf_strtof(const char *s,char **end){ return strtof(s,end); }
 SF int    sf_isfinitef(float x){ return isfinite(x); }
 SF int    sf_isnanf(float x){ return isnan(x); }
 SF void   sf_sincosf(float x, float *s, float *c){ *s = sinf(x); *c = cosf(x); }
+SF void   sf_sincos(double x, double *s, double *c){ *s = sin(x); *c = cos(x); }
 
 struct sfent { const char *nm; void *fn; };
 static const struct sfent SFTAB[] = {
@@ -62,7 +63,8 @@ static const struct sfent SFTAB[] = {
   {"hypotf",sf_hypotf},{"fminf",sf_fminf},{"fmaxf",sf_fmaxf},{"copysignf",sf_copysignf},
   {"modf",sf_modf},{"modff",sf_modff},{"frexp",sf_frexp},{"frexpf",sf_frexpf},
   {"ldexp",sf_ldexp},{"ldexpf",sf_ldexpf},{"strtod",sf_strtod},{"strtof",sf_strtof},
-  {"sincosf",sf_sincosf},{"__isfinitef",sf_isfinitef},{"__isnanf",sf_isnanf},
+  {"sincosf",sf_sincosf},{"sincos",sf_sincos},
+  {"__isfinitef",sf_isfinitef},{"__isnanf",sf_isnanf},
 };
 
 void *softfp_resolve(const char *nm){
