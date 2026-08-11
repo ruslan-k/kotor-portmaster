@@ -75,7 +75,7 @@ put 0644 "$PORT_DIR/README.md" "kotor/README.md"
 put 0644 "$PORT_DIR/INSTALLATION.md" "kotor/INSTALLATION.md"
 put 0644 "$PORT_DIR/CHANGELOG.md" "kotor/CHANGELOG.md"
 put 0644 "$PORT_DIR/LICENSE" "kotor/LICENSE"
-put 0644 "$PORT_DIR/NOTICE.txt" "kotor/NOTICE.txt"
+put 0644 "$PORT_DIR/NOTICE.md" "kotor/NOTICE.txt"
 put 0644 "$PORT_DIR/licenses/NXExtract-MIT.txt" \
   "kotor/licenses/NXExtract-MIT.txt"
 put 0644 "$PORT_DIR/version.txt" "kotor/version.txt"
