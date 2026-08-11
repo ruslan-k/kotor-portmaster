@@ -137,7 +137,7 @@
       "sha256": "ed976ae703895d5173c7820e1c9ec1f62ad19bedbb4880358d1bbe96cb0f3e0d",
       "architecture": "armv7",
       "build_profile": "universal-low-glibc",
-      "provenance": "build_universal.sh; pinned offline Debian Buster image; ARMHF toolchain pinned by framework/nxabi/TOOLCHAIN-PIN.json; NextOS sysroot used for headers only",
+      "provenance": "build_universal.sh; pinned offline Debian Buster image; ARMHF toolchain pinned internally; NextOS sysroot used for headers only",
       "needed": [
         "ld-linux-armhf.so.3",
         "libEGL.so.1",

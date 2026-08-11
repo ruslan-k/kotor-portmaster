@@ -58,24 +58,27 @@ def check_launcher_is_generated():
     require(nxport["architecture"] == "armv7", "this port is 32-bit ARM")
     require(nxport["executable"] == "kotor-nextos", "wrong executable")
 
+    # The launcher generator is internal NextOS tooling and is not
+    # distributed; regeneration is only re-checked on internal machines.
     generator = PORT / "framework/nxbootstrap/tools/generate-port.py"
-    version = (PORT / "framework/nxbootstrap/VERSION").read_text().strip()
-    with tempfile.TemporaryDirectory() as tmp:
-        run(sys.executable, "-B", str(generator), str(PORT / "nxport.json"),
-            "--output", tmp)
-        regenerated = Path(tmp) / nxport["launcher_name"]
-        require(regenerated.read_bytes() ==
-                (PORT / nxport["launcher_name"]).read_bytes(),
-                "launcher differs from the generated one; do not hand-edit it")
+    if generator.exists():
+        version = (PORT / "framework/nxbootstrap/VERSION").read_text().strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            run(sys.executable, "-B", str(generator),
+                str(PORT / "nxport.json"), "--output", tmp)
+            regenerated = Path(tmp) / nxport["launcher_name"]
+            require(regenerated.read_bytes() ==
+                    (PORT / nxport["launcher_name"]).read_bytes(),
+                    "launcher differs from the generated one; "
+                    "do not hand-edit it")
+        manifest = load_json(PORT / "nxrelease.json")
+        require(manifest["package"]["launcher_contract"]["version"] == version,
+                "launcher_contract.version does not match the vendored VERSION")
 
     launcher = (PORT / nxport["launcher_name"]).read_text(encoding="utf-8")
     # nxrelease refuses an armv7 package whose launcher lacks this marker:
     # some firmwares read it to pick the 32-bit library path.
     require('PORT_32BIT="Y"' in launcher, "armv7 launcher lost PORT_32BIT")
-
-    manifest = load_json(PORT / "nxrelease.json")
-    require(manifest["package"]["launcher_contract"]["version"] == version,
-            "launcher_contract.version does not match the vendored VERSION")
 
 
 def check_retired_artifacts():

@@ -18,7 +18,11 @@ done
 python3 -B nxextract/nxextract.py recipe-check --recipe extractor.json
 python3 -B tests/test_kotor_contract.py
 bash tests/test-language.sh
-python3 -B framework/nxrelease/nxrelease.py validate --manifest nxrelease.json
+if [ -n "${NXRELEASE:-}" ]; then
+  python3 -B "$NXRELEASE" validate --manifest nxrelease.json
+else
+  echo "NXRELEASE not set; skipping manifest validation (internal NextOS release tool)"
+fi
 
 DRY_ADD=$(git -C "$PORT_DIR" add -n --all .)
 if grep -E \

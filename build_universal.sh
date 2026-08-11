@@ -55,32 +55,32 @@ SRCS="src/main.c src/imports.c src/so_util.c src/util.c src/error.c \
       src/pthr.c src/libc_shim.c src/softfp_shim.c src/opensles_shim.c \
       src/jni_fake.c src/kotor_language.c src/kotor_input.c \
       src/kotor_framework.c \
-      framework/nxloader/src/nxloader.c \
-      framework/nxloader/src/nxloader_elf32.c \
-      framework/nxloader/src/nxloader_elf64.c \
-      framework/nxloader/src/nxloader_hooks.c \
-      framework/nxloader/src/nxloader_protect.c \
-      framework/nxloader/src/nxloader_registry.c \
-      framework/nxcompat/src/nxcompat.c \
-      framework/nxcompat/src/nxcompat_backend.c \
-      framework/nxcompat/src/nxcompat_graphics.c \
-      framework/nxcompat/src/nxcompat_probe.c \
-      framework/nxcompat/src/nxcompat_plan.c \
-      framework/nxcompat/src/nxcompat_receipts.c \
-      framework/nxcompat/src/nxcompat_registry.c \
-      framework/nxcompat/src/nxcompat_report.c \
-      framework/nxgl/src/nxgl_diagnostics.c \
-      framework/nxgl/src/nxgl_logic.c \
-      framework/nxgl/src/nxgl_metrics.c \
-      framework/nxgl/src/nxgl_present.c \
-      framework/nxgl/src/nxgl_sdl2.c \
-      framework/nxgl/src/nxgl_nxcompat.c \
-      framework/nxinput/src/nxinput.c \
-      framework/nxinput/src/nxinput_core.c \
-      framework/nxinput/src/nxinput_nxcompat.c \
-      framework/nxaudio/src/nxaudio.c \
-      framework/nxandroid/src/nxandroid.c \
-      framework/nxandroid/src/nxandroid_imports.c"
+      vendor/nxloader/src/nxloader.c \
+      vendor/nxloader/src/nxloader_elf32.c \
+      vendor/nxloader/src/nxloader_elf64.c \
+      vendor/nxloader/src/nxloader_hooks.c \
+      vendor/nxloader/src/nxloader_protect.c \
+      vendor/nxloader/src/nxloader_registry.c \
+      vendor/nxcompat/src/nxcompat.c \
+      vendor/nxcompat/src/nxcompat_backend.c \
+      vendor/nxcompat/src/nxcompat_graphics.c \
+      vendor/nxcompat/src/nxcompat_probe.c \
+      vendor/nxcompat/src/nxcompat_plan.c \
+      vendor/nxcompat/src/nxcompat_receipts.c \
+      vendor/nxcompat/src/nxcompat_registry.c \
+      vendor/nxcompat/src/nxcompat_report.c \
+      vendor/nxgl/src/nxgl_diagnostics.c \
+      vendor/nxgl/src/nxgl_logic.c \
+      vendor/nxgl/src/nxgl_metrics.c \
+      vendor/nxgl/src/nxgl_present.c \
+      vendor/nxgl/src/nxgl_sdl2.c \
+      vendor/nxgl/src/nxgl_nxcompat.c \
+      vendor/nxinput/src/nxinput.c \
+      vendor/nxinput/src/nxinput_core.c \
+      vendor/nxinput/src/nxinput_nxcompat.c \
+      vendor/nxaudio/src/nxaudio.c \
+      vendor/nxandroid/src/nxandroid.c \
+      vendor/nxandroid/src/nxandroid_imports.c"
 
 OBJDIR=$(mktemp -d); STUB=$(mktemp -d)
 trap 'rm -rf "$OBJDIR" "$STUB"' EXIT
@@ -92,12 +92,12 @@ for f in $SRCS; do
   o="$OBJDIR/$(printf '%s' "$f" | tr '/.' '__').o"
   $CC -std=gnu11 -march=armv7-a -mfpu=neon -mfloat-abi=hard \
       -D_GNU_SOURCE -Isrc \
-      -Iframework/nxloader/include -Iframework/nxloader/src \
-      -Iframework/nxcompat/include -Iframework/nxcompat/src \
-      -Iframework/nxgl/include -Iframework/nxgl/src \
-      -Iframework/nxinput/include -Iframework/nxinput/src \
-      -Iframework/nxaudio/include \
-      -Iframework/nxandroid/include -Iframework/nxandroid/src \
+      -Ivendor/nxloader/include -Ivendor/nxloader/src \
+      -Ivendor/nxcompat/include -Ivendor/nxcompat/src \
+      -Ivendor/nxgl/include -Ivendor/nxgl/src \
+      -Ivendor/nxinput/include -Ivendor/nxinput/src \
+      -Ivendor/nxaudio/include \
+      -Ivendor/nxandroid/include -Ivendor/nxandroid/src \
       -idirafter "$SR/usr/include/SDL2" -idirafter "$SR/usr/include" \
       -O2 -fPIC -fno-omit-frame-pointer \
       -Wno-int-conversion -Wno-incompatible-pointer-types \
