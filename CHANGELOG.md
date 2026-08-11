@@ -11,6 +11,14 @@
   the `sf_sincos` AAPCS wrapper next to the existing `sincosf` one; audited
   every libm import of all seven guest modules against the bridge table and
   `sincos` was the only gap.
+- Fixed PortMaster Auto Install: the ZIP now ships `kotor/port.json` with
+  the complete attribute set (`runtime`, `reqs`, ...) that harbourmaster
+  dereferences without defaults; the missing `runtime` key aborted the
+  whole install on v1.1.5.
+- Fixed choppy, delayed audio on CFWs whose ALSA negotiates a 1024-frame
+  period (Powkiddy RGB30 on dArkOS): the mixer now fills the entire SDL
+  audio period in 512-frame blocks instead of leaving half of every
+  period silent.
 
 ## 1.1.5 — 2026-08-10
 
