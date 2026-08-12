@@ -143,7 +143,7 @@ for script in "$STAGE/Star Wars KOTOR.sh" "$STAGE/kotor/port-env.sh" \
 done
 
 launcher_lines=$(wc -l < "$STAGE/Star Wars KOTOR.sh")
-(( launcher_lines <= 400 )) ||
+(( launcher_lines <= 500 )) ||
   fail "launcher visivel cresceu ($launcher_lines linhas): padrao e pequeno"
 
 if grep -IRnE '(^|[[:space:]])(setsid|systemctl[[:space:]]+(stop|mask|restart)|pkill)([[:space:]]|$)' \

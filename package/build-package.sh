@@ -18,7 +18,8 @@ NXRELEASE_VERSION=0.2.5
 NXRELEASE_SHA256=097ef954261d7e31fb4a759caf2ebda9be02f069b1968e3f7b379d92f51e732f
 MANIFEST="$PORT_DIR/nxrelease.json"
 DESTINATION=${1:-"$PORT_DIR/.build/release"}
-ARCHIVE_NAME=KOTOR.NextOS-v1.1.5.zip
+PACKAGE_VERSION=$(tr -d ' \n\r' < "$PORT_DIR/version.txt")
+ARCHIVE_NAME=KOTOR.NextOS-v${PACKAGE_VERSION}.zip
 
 fail() {
   printf 'kotor package error: %s\n' "$*" >&2

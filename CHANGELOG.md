@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.7 — 2026-08-12
+
+- Fixed the framework preflight abort on Knulli. The launcher now discovers
+  Knulli's canonical `/userdata/system/.local/share/PortMaster` root and
+  exports the exact sourced `controlfolder` as `NXCOMPAT_PORTMASTER_DIR`
+  before launching the ARMHF runtime. This prevents `host.portmaster` from
+  being reported missing after PortMaster itself had already initialized.
+- Regenerated the visible launcher from canonical `nxbootstrap` 0.6.5. The
+  game runtime remains byte-for-byte identical to v1.1.6, preserving the
+  `sincos` softfp bridge fix, complete-period audio fill and all prior native
+  lifecycle behavior.
+
 ## 1.1.6 — 2026-08-11
 
 - Fixed the SIGSEGV when the Taris escape turret section loads (crash right

@@ -79,6 +79,13 @@ def check_launcher_is_generated():
     # nxrelease refuses an armv7 package whose launcher lacks this marker:
     # some firmwares read it to pick the 32-bit library path.
     require('PORT_32BIT="Y"' in launcher, "armv7 launcher lost PORT_32BIT")
+    require('/userdata/system/.local/share/PortMaster' in launcher,
+            "Knulli PortMaster root is missing from the launcher")
+    require('export NXCOMPAT_PORTMASTER_DIR="$controlfolder"' in launcher,
+            "launcher does not publish the sourced PortMaster root to nxcompat")
+    require(launcher.index('export NXCOMPAT_PORTMASTER_DIR="$controlfolder"') <
+            launcher.index("export NXCOMPAT_PORT_ID=kotor"),
+            "PortMaster authority must reach nxcompat before game launch")
 
 
 def check_retired_artifacts():

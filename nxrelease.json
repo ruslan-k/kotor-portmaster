@@ -3,7 +3,7 @@
   "source_root": ".",
   "package": {
     "id": "kotor",
-    "version": "1.1.5",
+    "version": "1.1.7",
     "profile": "universal-portmaster",
     "launcher": "Star Wars KOTOR.sh",
     "launcher_chain": [
@@ -11,7 +11,7 @@
     ],
     "launcher_contract": {
       "generator": "nxbootstrap",
-      "version": "0.6.3",
+      "version": "0.6.5",
       "config_path": "kotor/nxport.json",
       "config_sha256": "eca7a4cdc56a15b9c66e18e0189321af4645cd8830548c7c55748a7fb304072d"
     },
@@ -110,7 +110,7 @@
   "portmaster_metadata": {
     "port_json": {
       "path": "kotor/port.json",
-      "sha256": "bd303a46b2dbad9c32c656e4267a0382d2657ccf1c8d361a7c6fe2dc1ab12560"
+      "sha256": "cc835e8bbe18936a94e8c3417f0276c56eb36c61a6a1901aea9c1b2a3c0416cf"
     },
     "images": []
   },
@@ -120,7 +120,7 @@
       "target": "Star Wars KOTOR.sh",
       "kind": "launcher",
       "mode": "0755",
-      "sha256": "568df38353e5b6b0ae4340fd900a21d7ad3ff63e96e1a42970c9a835d75ee303"
+      "sha256": "ff74eb1f8f5b3738afac15528de3cdb44cc592a8ce353f5636e9e3089d0a2561"
     },
     {
       "source": "nxport.json",
@@ -134,7 +134,7 @@
       "target": "kotor/kotor-nextos",
       "kind": "project-linux",
       "mode": "0755",
-      "sha256": "ed976ae703895d5173c7820e1c9ec1f62ad19bedbb4880358d1bbe96cb0f3e0d",
+      "sha256": "6775010055dbfc1d285c64a4410aff9fb520cc9360846e4ca3ad0ced49d5e4a0",
       "architecture": "armv7",
       "build_profile": "universal-low-glibc",
       "provenance": "build_universal.sh; pinned offline Debian Buster image; ARMHF toolchain pinned internally; NextOS sysroot used for headers only",
@@ -156,7 +156,7 @@
       "target": "kotor/README.md",
       "kind": "payload",
       "mode": "0644",
-      "sha256": "86693498d62e3779844b8a8ba572720645bcfca86d3313e02ca444a9910468fd"
+      "sha256": "357183c9a945d4a31a72ca8d310b3b38728841fc603d2a23328b91c451479298"
     },
     {
       "source": "INSTALLATION.md",
@@ -170,7 +170,7 @@
       "target": "kotor/CHANGELOG.md",
       "kind": "payload",
       "mode": "0644",
-      "sha256": "992a80c130896e7fc31ec8de75f187ff5e07b61a9350659b288f3054525dcf1c"
+      "sha256": "2b84ccd7b9681f722eb09ab3e4b37cd158e1b650c7ff58898f8791c92d43bd23"
     },
     {
       "source": "NOTICE.md",
@@ -191,7 +191,7 @@
       "target": "kotor/version.txt",
       "kind": "payload",
       "mode": "0644",
-      "sha256": "1c60df040a80b6d2e3f56442b17d127d8620cd773873e6e1353362f989b1deca"
+      "sha256": "f2fb797db5b32c15ac4c67b2180b593bf46c768ba1d69971fecbef1d9afb1975"
     },
     {
       "source": "port-env.sh",
@@ -269,7 +269,7 @@
       "target": "kotor/port.json",
       "kind": "portmaster-metadata",
       "mode": "0644",
-      "sha256": "bd303a46b2dbad9c32c656e4267a0382d2657ccf1c8d361a7c6fe2dc1ab12560"
+      "sha256": "cc835e8bbe18936a94e8c3417f0276c56eb36c61a6a1901aea9c1b2a3c0416cf"
     }
   ],
   "exceptions": []
