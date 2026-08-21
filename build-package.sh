@@ -115,8 +115,8 @@ while IFS= read -r -d '' candidate; do
       relative=${candidate#"$STAGE/"}
       case $relative in
         kotor/kotor-nextos)
-          [[ $kind == *"ELF 32-bit"* && $kind == *ARM* ]] ||
-            fail "runtime nao e ARMHF: $kind"
+          [[ $kind == *"ELF 64-bit"* && $kind == *"aarch64"* ]] ||
+            fail "runtime nao e AArch64: $kind"
           ;;
         kotor/nxextract/nxextract-ui)
           [[ $kind == *"ELF 64-bit"* && $kind == *ARM* ]] ||

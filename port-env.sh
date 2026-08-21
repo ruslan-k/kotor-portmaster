@@ -10,6 +10,9 @@ export KOTOR_HIGH_RES="${KOTOR_HIGH_RES:-1}"
 # The Android build asks for Java AudioTrack, absent here: the loader wires
 # FMOD's native OpenSL backend into the SDL bridge.
 export KOTOR_FMOD_OPENSL="${KOTOR_FMOD_OPENSL:-1}"
+export KOTOR_AUDIO_TRACE="${KOTOR_AUDIO_TRACE:-1}"
+export KOTOR_JNI_TRACE="${KOTOR_JNI_TRACE:-1}"
+export KOTOR_FMOD_TRACE="${KOTOR_FMOD_TRACE:-1}"
 export KOTOR_INPUT_REMAP="${KOTOR_INPUT_REMAP:-1}"
 export KOTOR_INPUT_DYNAMIC="${KOTOR_INPUT_DYNAMIC:-1}"
 export KOTOR_INPUT_EVDEV="${KOTOR_INPUT_EVDEV:-1}"

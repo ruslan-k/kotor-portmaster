@@ -23,11 +23,14 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdarg.h>
+#include <setjmp.h>
 #include <string.h>
 #include <ctype.h>
 #include <unistd.h>
 #include <dlfcn.h>
 #include <sys/syscall.h>
+#include <sys/select.h>
+#include <pthread.h>
 #include <malloc.h>
 #include <time.h>
 #include <EGL/egl.h>
@@ -93,9 +96,10 @@ static void *dlsym_fake(void *h, const char *n) {
     result = (void *)&sl_IID_RECORD;
   else if (!strcmp(n, "SL_IID_VOLUME"))
     result = (void *)&sl_IID_VOLUME;
-  else if (!strcmp(n, "SL_IID_BUFFERQUEUE") ||
-           !strcmp(n, "SL_IID_ANDROIDSIMPLEBUFFERQUEUE"))
+  else if (!strcmp(n, "SL_IID_BUFFERQUEUE"))
     result = (void *)&sl_IID_BUFFERQUEUE;
+  else if (!strcmp(n, "SL_IID_ANDROIDSIMPLEBUFFERQUEUE"))
+    result = (void *)&sl_IID_ANDROIDSIMPLEBUFFERQUEUE;
   else if (!strcmp(n, "SL_IID_ANDROIDCONFIGURATION"))
     result = (void *)&sl_IID_ANDROIDCONFIGURATION;
 
@@ -147,19 +151,36 @@ static int fmod_system_init_android(void *system, int max_channels,
   }
 
   const char *force_opensl = getenv("KOTOR_FMOD_OPENSL");
-  if (force_opensl && strcmp(force_opensl, "0") != 0 &&
-      g_fmod_system_set_output) {
+  const char *output_override = getenv("KOTOR_FMOD_OUTPUT");
+  if (output_override && *output_override && g_fmod_system_set_output) {
+    int requested = atoi(output_override);
+    int set_result = g_fmod_system_set_output(system, requested);
+    int selected = -1;
+    int get_result = g_fmod_system_get_output
+                       ? g_fmod_system_get_output(system, &selected) : -1;
+    debugPrintf("FMOD System::init: output override requested=%d set=%d get=%d output=%d\\n",
+                requested, set_result, get_result, selected);
+  } else if (force_opensl && strcmp(force_opensl, "0") != 0 &&
+             g_fmod_system_set_output) {
     int set_result = g_fmod_system_set_output(system, 16);
     int selected = -1;
     int get_result = g_fmod_system_get_output
                        ? g_fmod_system_get_output(system, &selected) : -1;
-    debugPrintf("FMOD System::init: force OpenSL set=%d get=%d output=%d\n",
+    debugPrintf("FMOD System::init: force OpenSL set=%d get=%d output=%d\\n",
                 set_result, get_result, selected);
   }
 
   int result = g_fmod_system_init(system, max_channels, flags,
                                   extra_driver_data);
-  debugPrintf("FMOD System::init(max=%d flags=0x%x) -> %d\n",
+  if (result != 0) {
+    const char *ignore_init_error = getenv("KOTOR_FMOD_IGNORE_INIT_ERROR");
+    if (ignore_init_error && strcmp(ignore_init_error, "0") != 0) {
+      debugPrintf("FMOD System::init: overriding result %d -> 0 for playback A/B\\n",
+                  result);
+      result = 0;
+    }
+  }
+  debugPrintf("FMOD System::init(max=%d flags=0x%x) -> %d\\n",
               max_channels, flags, result);
   return result;
 }
@@ -600,6 +621,56 @@ int fprintf_fake(FILE *f, const char *fmt, ...) {
   va_end(ap); return r;
 }
 
+/* Fortify symbols used by the arm64 EOS SDK. Android exports these bionic
+ * entry points while glibc either uses different internal names or hides the
+ * checked variants from RTLD_DEFAULT. */
+static size_t strlen_chk_fake(const char *s, size_t bound) {
+  (void)bound; return strlen(s);
+}
+static char *strncpy_chk2_fake(char *dst, const char *src, size_t n,
+                               size_t dst_bound) {
+  (void)dst_bound; return strncpy(dst, src, n);
+}
+static char *strchr_chk_fake(const char *s, int c, size_t bound) {
+  (void)bound; return (char *)strchr(s, c);
+}
+static void fd_set_chk_fake(int fd, fd_set *set, size_t set_size) {
+  (void)set_size; FD_SET(fd, set);
+}
+static int fd_isset_chk_fake(int fd, const fd_set *set, size_t set_size) {
+  (void)set_size; return FD_ISSET(fd, set);
+}
+static void fd_clr_chk_fake(int fd, fd_set *set, size_t set_size) {
+  (void)set_size; FD_CLR(fd, set);
+}
+static int sigsetjmp_fake(sigjmp_buf env, int savesigs) {
+  return sigsetjmp(env, savesigs);
+}
+static int pthread_atfork_fake(void (*prepare)(void), void (*parent)(void),
+                               void (*child)(void)) {
+  return pthread_atfork(prepare, parent, child);
+}
+
+/* Android Java/EOS glue callbacks have no Linux-side owner. The engine calls
+ * these around pause/resume and the first game loop; PortMaster owns the
+ * process lifecycle instead, so the compatibility callbacks are deliberate
+ * no-ops rather than unresolved NULL function pointers. */
+static void on_game_loop_started_fake(void) {}
+static void eos_native_pause_fake(void) {}
+static void eos_native_resume_fake(void) {}
+
+/* libandroid_port was linked against Android libc++ and references these
+ * exception constructors only on its defensive error paths. The game port
+ * reports failures through its own framework/log path; keeping the object
+ * pointer stable is safer than leaving a NULL GOT slot on glibc, where the
+ * std::__ndk1 ABI is not provided by libstdc++. */
+static void *ndk_logic_error_ctor_fake(void *self, const void *message) {
+  (void)message; return self;
+}
+static void *ndk_runtime_error_ctor_fake(void *self, const void *message) {
+  (void)message; return self;
+}
+
 /* ---- __aeabi_mem* (note bionic's reversed arg order for memset/memclr) ----- */
 static void aeabi_memcpy(void *d, const void *s, size_t n) { memcpy(d, s, n); }
 static void aeabi_memmove(void *d, const void *s, size_t n) { memmove(d, s, n); }
@@ -612,6 +683,20 @@ static void aeabi_memclr(void *d, size_t n) { memset(d, 0, n); }
  * font cmap.  Keep the guest's setjmp/longjmp pair self-contained and save the
  * complete AAPCS callee-saved core/VFP state in 112 bytes.  Signal masks are
  * intentionally not part of this private representation. */
+#if defined(__aarch64__)
+/* AArch64 uses the native glibc register layout. The Android arm64 jmp_buf
+ * is large enough for the target aarch64 userspace representation, and using
+ * libc setjmp/longjmp avoids embedding ARM32 instructions in this build. */
+__attribute__((returns_twice))
+static int bionic_setjmp_fake(void *env) {
+  return setjmp(*(jmp_buf *)env);
+}
+
+__attribute__((noreturn))
+static void bionic_longjmp_fake(void *env, int value) {
+  longjmp(*(jmp_buf *)env, value ? value : 1);
+}
+#else
 __attribute__((naked, returns_twice))
 static int bionic_setjmp_fake(void *env) {
   __asm__ volatile(
@@ -650,6 +735,7 @@ static void bionic_longjmp_fake(void *env, int value) {
       "mov r0, r1            \n"
       "bx lr                 \n");
 }
+#endif
 
 /* ---- Android-only SDL funcs native SDL2 lacks ----------------------------- */
 static const char *SDL_AndroidGetExternalStoragePath_fake(void) { return "."; }
@@ -1010,6 +1096,23 @@ DynLibFunction dynlib_functions[] = {
   { "__assert2", (uintptr_t)&assert2_fake },
   { "__stack_chk_fail", (uintptr_t)&stack_chk_fail_fake },
   { "__stack_chk_guard", (uintptr_t)&__stack_chk_guard_val },
+  { "__strlen_chk", (uintptr_t)&strlen_chk_fake },
+  { "__strncpy_chk2", (uintptr_t)&strncpy_chk2_fake },
+  { "__strchr_chk", (uintptr_t)&strchr_chk_fake },
+  { "__FD_SET_chk", (uintptr_t)&fd_set_chk_fake },
+  { "__FD_ISSET_chk", (uintptr_t)&fd_isset_chk_fake },
+  { "__FD_CLR_chk", (uintptr_t)&fd_clr_chk_fake },
+  { "sigsetjmp", (uintptr_t)&sigsetjmp_fake },
+  { "pthread_atfork", (uintptr_t)&pthread_atfork_fake },
+  { "_Z17OnGameLoopStartedv", (uintptr_t)&on_game_loop_started_fake },
+  { "_ZN10EOS_native7OnPauseEv", (uintptr_t)&eos_native_pause_fake },
+  { "_ZN10EOS_native8OnResumeEv", (uintptr_t)&eos_native_resume_fake },
+  { "_ZNSt11logic_errorC2ERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE",
+    (uintptr_t)&ndk_logic_error_ctor_fake },
+  { "_ZNSt13runtime_errorC2ERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE",
+    (uintptr_t)&ndk_runtime_error_ctor_fake },
+  { "_ZNSt13runtime_errorC1ERKNSt6__ndk112basic_stringIcNS0_11char_traitsIcEENS0_9allocatorIcEEEE",
+    (uintptr_t)&ndk_runtime_error_ctor_fake },
   { "__gnu_Unwind_Find_exidx", (uintptr_t)&find_exidx_fake },
   { "setjmp", (uintptr_t)&bionic_setjmp_fake },
   { "longjmp", (uintptr_t)&bionic_longjmp_fake },
@@ -1097,8 +1200,11 @@ DynLibFunction dynlib_functions[] = {
   { "AAsset_close", (uintptr_t)&AAsset_close_fake },
   { "AAsset_read", (uintptr_t)&AAsset_read_fake },
   { "AAsset_seek", (uintptr_t)&AAsset_seek_fake },
+  { "AAsset_seek64", (uintptr_t)&AAsset_seek64_fake },
   { "AAsset_getLength", (uintptr_t)&AAsset_getLength_fake },
+  { "AAsset_getLength64", (uintptr_t)&AAsset_getLength64_fake },
   { "AAsset_getRemainingLength", (uintptr_t)&AAsset_getRemainingLength_fake },
+  { "AAsset_getRemainingLength64", (uintptr_t)&AAsset_getRemainingLength64_fake },
   { "AAsset_openFileDescriptor", (uintptr_t)&AAsset_openFileDescriptor_fake },
 
   /* OpenSL ES -> SDL bridge */
@@ -1107,7 +1213,7 @@ DynLibFunction dynlib_functions[] = {
   { "SL_IID_RECORD", (uintptr_t)&sl_IID_RECORD },
   { "SL_IID_VOLUME", (uintptr_t)&sl_IID_VOLUME },
   { "SL_IID_BUFFERQUEUE", (uintptr_t)&sl_IID_BUFFERQUEUE },
-  { "SL_IID_ANDROIDSIMPLEBUFFERQUEUE", (uintptr_t)&sl_IID_BUFFERQUEUE },
+  { "SL_IID_ANDROIDSIMPLEBUFFERQUEUE", (uintptr_t)&sl_IID_ANDROIDSIMPLEBUFFERQUEUE },
   { "SL_IID_ANDROIDCONFIGURATION", (uintptr_t)&sl_IID_ANDROIDCONFIGURATION },
   { "slCreateEngine", (uintptr_t)&slCreateEngine_shim },
   { "_ZN4FMOD6System4initEijPv", (uintptr_t)&fmod_system_init_android },

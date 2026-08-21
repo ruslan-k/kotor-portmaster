@@ -13,11 +13,21 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdint.h>
 
 #include "opensles_shim.h"
 #include "kotor_framework.h"
 #include "so_util.h"
 #include "util.h"
+
+static unsigned long opensl_callsite(void) {
+  uintptr_t ra = (uintptr_t)__builtin_extract_return_addr(
+      __builtin_return_address(0));
+  if (text_base && ra >= (uintptr_t)text_base &&
+      ra < (uintptr_t)text_base + text_size)
+    return (unsigned long)(ra - (uintptr_t)text_base);
+  return (unsigned long)ra;
+}
 
 /* musica do jogo = MP3 via SL_DATALOCATOR_ANDROIDFD + MIME (o OpenSL real
  * decodifica sozinho); decodificamos com minimp3 no pump thread. */
@@ -182,6 +192,7 @@ static const int id_playbackrate_tag = 8;
 static const int id_seek_tag = 9;
 static const int id_record_tag = 10;
 static const int id_androidconfig_tag = 11;
+static const int id_androidsimplebufferqueue_tag = 12;
 
 const SLInterfaceID sl_IID_ENGINE = &id_engine_tag;
 const SLInterfaceID sl_IID_PLAY = &id_play_tag;
@@ -189,6 +200,7 @@ const SLInterfaceID sl_IID_RECORD = &id_record_tag;
 const SLInterfaceID sl_IID_VOLUME = &id_volume_tag;
 const SLInterfaceID sl_IID_BUFFERQUEUE = &id_bufferqueue_tag;
 const SLInterfaceID sl_IID_ANDROIDCONFIGURATION = &id_androidconfig_tag;
+const SLInterfaceID sl_IID_ANDROIDSIMPLEBUFFERQUEUE = &id_androidsimplebufferqueue_tag;
 const SLInterfaceID sl_IID_EFFECTSEND = &id_effectsend_tag;
 const SLInterfaceID sl_IID_ENGINECAPABILITIES = &id_enginecap_tag;
 const SLInterfaceID sl_IID_ENVIRONMENTALREVERB = &id_envreverb_tag;
@@ -261,6 +273,7 @@ typedef struct {
   volatile uint32_t frames_played;  /* total output frames mixed, for fade-in */
 
   volatile SLuint32 play_state;
+  SLuint32 object_state;
   float volume;
   int active;
   uint64_t played_bytes;
@@ -787,7 +800,7 @@ static void ensure_audio_initialized(void) {
   want.callback = sdl_audio_callback;
   want.userdata = NULL;
 
-  g_audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
+  g_audio_dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
   if (g_audio_dev == 0) {
     debugPrintf("opensles_shim: SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
     g_audio_initialized = 1;
@@ -847,6 +860,7 @@ static void player_reset_meta(AudioPlayer *p) {
   p->fadeout_count = 0;
   p->frames_played = 0;
   p->play_state = SL_PLAYSTATE_STOPPED;
+  p->object_state = SL_OBJECT_STATE_UNREALIZED;
   p->volume = 1.0f;
   p->active = 1;
   p->played_bytes = 0;
@@ -960,15 +974,22 @@ static SLresult play_GetPosition(void *self, SLmillisecond *pMsec) {
   return SL_RESULT_SUCCESS;
 }
 
+static SLresult play_SetMarkerPosition(void *self, SLmillisecond mSec) {
+  if (audio_trace_enabled())
+    debugPrintf("audio: Play.SetMarkerPosition self=%p msec=%u lr=+0x%lx return=0\\n",
+                self, (unsigned)mSec, opensl_callsite());
+  return SL_RESULT_SUCCESS;
+}
+
 static SLresult play_SetPlayState(void *self, SLuint32 state) {
   void **itf_ptr = (void **)self;
   for (int i = 0; i < MAX_PLAYERS; i++) {
     if (&g_players[i].play_ptr == itf_ptr) {
       AudioPlayer *p = &g_players[i];
       if (audio_trace_enabled())
-        debugPrintf("audio: player %d SetPlayState %u -> %u (ring=%u q=%u)\n",
-                    i, p->play_state, state, ring_readable(p),
-                    p->queued_count);
+            debugPrintf("audio: player %d SetPlayState %u -> %u (ring=%u q=%u) lr=+0x%lx\\n",
+                        i, p->play_state, state, ring_readable(p),
+                        p->queued_count, opensl_callsite());
       device_lock();
       if (state == SL_PLAYSTATE_STOPPED && p->play_state != SL_PLAYSTATE_STOPPED) {
         p->headatend_fired = 0;
@@ -1000,6 +1021,9 @@ static SLresult play_SetPlayState(void *self, SLuint32 state) {
       }
       p->play_state = state;
       device_unlock();
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d SetPlayState return=0 state=%u ring=%u q=%u\\n",
+                    i, p->play_state, ring_readable(p), p->queued_count);
       return SL_RESULT_SUCCESS;
     }
   }
@@ -1105,6 +1129,9 @@ static SLresult bq_Enqueue(void *self, const void *pBuffer, SLuint32 size) {
   for (int i = 0; i < MAX_PLAYERS; i++) {
     if (&g_players[i].bq_ptr == itf_ptr) {
       AudioPlayer *p = &g_players[i];
+      if (audio_trace_enabled() && (pBuffer == NULL || size == 0))
+        debugPrintf("audio: player %d Enqueue zero-test buffer=%p size=%u lr=+0x%lx return=0\\n",
+                    i, pBuffer, size, opensl_callsite());
       SDL_AtomicLock(&g_enqueue_lock);
       uint32_t written = ring_write(p, pBuffer, size);
       if (written != size) {
@@ -1119,13 +1146,16 @@ static SLresult bq_Enqueue(void *self, const void *pBuffer, SLuint32 size) {
         p->ever_enqueued = 1;
         if (audio_trace_enabled() &&
             (p->debug_enqueue_logs < 8 || (p->enqueue_counter % 256) == 0)) {
-          debugPrintf("audio: player %d Enqueue size=%u ring=%u q=%u count=%u\n",
-                      i, written, ring_readable(p), p->queued_count,
-                      p->enqueue_counter);
+          debugPrintf("audio: player %d Enqueue size=%u ring=%u q=%u count=%u lr=+0x%lx\\n",
+                        i, written, ring_readable(p), p->queued_count,
+                        p->enqueue_counter, opensl_callsite());
           p->debug_enqueue_logs++;
         }
       }
       SDL_AtomicUnlock(&g_enqueue_lock);
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d Enqueue return=0 q=%u ring=%u\\n",
+                    i, p->queued_count, ring_readable(p));
       return SL_RESULT_SUCCESS;
     }
   }
@@ -1137,7 +1167,9 @@ static SLresult bq_Clear(void *self) {
   for (int i = 0; i < MAX_PLAYERS; i++) {
     if (&g_players[i].bq_ptr == itf_ptr) {
       AudioPlayer *p = &g_players[i];
-      /* debugPrintf("opensles_shim: player %d BufferQueue Clear\n", i); */
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d BufferQueue.Clear before count=%u ring=%u lr=+0x%lx\\n",
+                    i, p->queued_count, ring_readable(p), opensl_callsite());
       device_lock();
       SDL_AtomicLock(&g_enqueue_lock);
       p->ring_head = 0;
@@ -1151,6 +1183,9 @@ static SLresult bq_Clear(void *self) {
       p->decoder_done = 0;
       p->empty_polls = 0;
       device_unlock();
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d BufferQueue.Clear after count=%u ring=%u\\n",
+                    i, p->queued_count, ring_readable(p));
       return SL_RESULT_SUCCESS;
     }
   }
@@ -1177,6 +1212,9 @@ static SLresult bq_GetState(void *self, void *pState) {
                         p->play_state, p->sample_rate, p->num_channels, p->last_enqueue_size);
           }
         }
+        if (audio_trace_enabled())
+          debugPrintf("audio: player %d BufferQueue.GetState count=%u index=%u\\n",
+                      i, state[0], state[1]);
       }
       return SL_RESULT_SUCCESS;
     }
@@ -1220,8 +1258,14 @@ static SLresult bq_GetState_or_RegisterCallback(void *self, void *arg1, void *ar
   return bq_GetState(self, arg1);
 }
 
-/* Stub for unused interfaces */
-static SLresult stub_success(void) { return SL_RESULT_SUCCESS; }
+/* Stub for unused interfaces. Keep success semantics, but make any hidden
+ * FMOD probe observable instead of silently swallowing a vtable call. */
+static SLresult stub_success(void) {
+  if (audio_trace_enabled())
+    debugPrintf("audio: UNKNOWN OpenSL vtable slot called lr=+0x%lx\\n",
+                opensl_callsite());
+  return SL_RESULT_SUCCESS;
+}
 
 /* SLPlaybackRateItf -- fnaSound_Init enumerates GetRateRange(index++) until it
  * finds a range covering 1000 permille or the call fails; a stub that returns
@@ -1341,12 +1385,30 @@ static SLresult androidconfig_GetConfiguration(void *self, const char *key,
                                                 SLuint32 *value_size,
                                                 void *value) {
   (void)self;
-  (void)key;
-  if (value_size && value && *value_size >= sizeof(uint32_t)) {
-    uint32_t v = 0;
-    memcpy(value, &v, sizeof(v));
-    *value_size = sizeof(v);
+  const char *stream_key = "androidPlaybackStreamType";
+  if (audio_trace_enabled())
+    debugPrintf("audio: AndroidConfig Get key=%s size_in=%u value=%p\\n",
+                ((uintptr_t)key > 0x100000u) ? key : "?",
+                value_size ? *value_size : 0u, value);
+  if (!key || !value_size)
+    return SL_RESULT_PARAMETER_INVALID;
+  if (strcmp(key, stream_key) != 0)
+    return SL_RESULT_PARAMETER_INVALID;
+  const SLuint32 required = sizeof(SLuint32);
+  if (!value) {
+    *value_size = required;
+    return SL_RESULT_SUCCESS;
   }
+  if (*value_size < required) {
+    *value_size = required;
+    return SL_RESULT_BUFFER_INSUFFICIENT;
+  }
+  SLuint32 stream_type = 3; /* SL_ANDROID_STREAM_MEDIA */
+  memcpy(value, &stream_type, required);
+  *value_size = required;
+  if (audio_trace_enabled())
+    debugPrintf("audio: AndroidConfig Get return=0 size_out=%u value=%u\\n",
+                *value_size, stream_type);
   return SL_RESULT_SUCCESS;
 }
 
@@ -1358,8 +1420,33 @@ static void *g_androidconfig_ptr = g_androidconfig_vtable;
 
 /* Player object methods */
 static SLresult player_Realize(void *self, SLBoolean async) {
-  (void)self; (void)async;
+  void **obj_ptr = (void **)self;
+  (void)async;
+  for (int i = 0; i < MAX_PLAYERS; i++) {
+    if (&g_players[i].obj_ptr == obj_ptr) {
+      SLuint32 old = g_players[i].object_state;
+      g_players[i].object_state = SL_OBJECT_STATE_REALIZED;
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d Realize state=%u->%u\\n", i, old,
+                    g_players[i].object_state);
+      return SL_RESULT_SUCCESS;
+    }
+  }
   return SL_RESULT_SUCCESS;
+}
+
+static SLresult player_GetState(void *self, SLuint32 *pState) {
+  void **obj_ptr = (void **)self;
+  for (int i = 0; i < MAX_PLAYERS; i++) {
+    if (&g_players[i].obj_ptr == obj_ptr) {
+      if (pState) *pState = g_players[i].object_state;
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d GetState -> %u\\n", i,
+                    g_players[i].object_state);
+      return SL_RESULT_SUCCESS;
+    }
+  }
+  return SL_RESULT_PARAMETER_INVALID;
 }
 
 static SLresult player_GetInterface(void *self, SLInterfaceID iid, void **pInterface) {
@@ -1367,13 +1454,17 @@ static SLresult player_GetInterface(void *self, SLInterfaceID iid, void **pInter
   for (int i = 0; i < MAX_PLAYERS; i++) {
     if (&g_players[i].obj_ptr == obj_ptr) {
       AudioPlayer *p = &g_players[i];
+      if (audio_trace_enabled())
+        debugPrintf("audio: player %d GetInterface iid=%p lr=+0x%lx\\n", i, iid,
+                  opensl_callsite());
       if (iid == sl_IID_PLAY) {
         /* debugPrintf("opensles_shim: player %d GetInterface(PLAY)\n", i); */
         *pInterface = &p->play_ptr;
       } else if (iid == sl_IID_VOLUME) {
         /* debugPrintf("opensles_shim: player %d GetInterface(VOLUME)\n", i); */
         *pInterface = &p->volume_ptr;
-      } else if (iid == sl_IID_BUFFERQUEUE) {
+      } else if (iid == sl_IID_BUFFERQUEUE ||
+                 iid == sl_IID_ANDROIDSIMPLEBUFFERQUEUE) {
         /* debugPrintf("opensles_shim: player %d GetInterface(BUFFERQUEUE)\n", i); */
         *pInterface = &p->bq_ptr;
       } else if (iid == sl_IID_EFFECTSEND) {
@@ -1423,6 +1514,7 @@ static void player_Destroy(void *self) {
 static void setup_player_vtables(AudioPlayer *p) {
   for (int i = 0; i < 8; i++) p->obj_vtable[i] = (void *)stub_success;
   p->obj_vtable[0] = (void *)player_Realize;
+  p->obj_vtable[2] = (void *)player_GetState;
   p->obj_vtable[3] = (void *)player_GetInterface;
   p->obj_vtable[6] = (void *)player_Destroy;
   p->obj_ptr = p->obj_vtable;
@@ -1434,6 +1526,7 @@ static void setup_player_vtables(AudioPlayer *p) {
   p->play_vtable[3] = (void *)play_GetPosition;
   p->play_vtable[4] = (void *)play_RegisterCallback;
   p->play_vtable[5] = (void *)play_SetCallbackEventsMask;
+  p->play_vtable[7] = (void *)play_SetMarkerPosition;
   p->play_ptr = p->play_vtable;
 
   for (int i = 0; i < 8; i++) p->volume_vtable[i] = (void *)stub_success;
@@ -1462,8 +1555,22 @@ static void setup_player_vtables(AudioPlayer *p) {
 /* Output mix */
 static void *g_outmix_vtable[8];
 static void *g_outmix_ptr;
+static SLuint32 g_outmix_state = SL_OBJECT_STATE_UNREALIZED;
 
-static SLresult outmix_Realize(void *self, SLBoolean async) { (void)self; (void)async; return SL_RESULT_SUCCESS; }
+static SLresult outmix_Realize(void *self, SLBoolean async) {
+  (void)self; (void)async;
+  g_outmix_state = SL_OBJECT_STATE_REALIZED;
+  if (audio_trace_enabled())
+    debugPrintf("SL: OutputMix Realize return=0 state=%u\\n", g_outmix_state);
+  return SL_RESULT_SUCCESS;
+}
+static SLresult outmix_GetState(void *self, SLuint32 *pState) {
+  (void)self;
+  if (pState) *pState = g_outmix_state;
+  if (audio_trace_enabled())
+    debugPrintf("SL: OutputMix GetState return=0 state=%u\\n", g_outmix_state);
+  return SL_RESULT_SUCCESS;
+}
 
 static SLresult outmix_GetInterface(void *self, SLInterfaceID iid, void **pInterface) {
   (void)self; (void)iid;
@@ -1487,6 +1594,7 @@ static void init_outmix(void) {
   inited = 1;
   for (int i = 0; i < 8; i++) g_outmix_vtable[i] = (void *)stub_success;
   g_outmix_vtable[0] = (void *)outmix_Realize;
+  g_outmix_vtable[2] = (void *)outmix_GetState;
   g_outmix_vtable[3] = (void *)outmix_GetInterface;
   g_outmix_vtable[6] = (void *)outmix_Destroy;
   g_outmix_ptr = g_outmix_vtable;
@@ -1497,8 +1605,12 @@ static SLresult engine_CreateOutputMix(void *self, void **pMix,
                                         SLuint32 numInterfaces,
                                         const SLInterfaceID *pInterfaceIds,
                                         const SLBoolean *pInterfaceRequired) {
-  (void)self; (void)numInterfaces; (void)pInterfaceIds; (void)pInterfaceRequired;
-  debugPrintf("SL: CreateOutputMix(self=%p pMix=%p)\n", self, (void *)pMix);
+  debugPrintf("SL: CreateOutputMix(self=%p pMix=%p) interfaces=%u\\n", self, (void *)pMix,
+              numInterfaces);
+  for (SLuint32 n = 0; n < numInterfaces && n < 8; n++)
+    debugPrintf("SL: OutputMix interface[%u] iid=%p required=%u\\n", n,
+                pInterfaceIds ? pInterfaceIds[n] : NULL,
+                pInterfaceRequired ? pInterfaceRequired[n] : 0u);
   init_outmix();
   if (pMix) *pMix = &g_outmix_ptr;
   return SL_RESULT_SUCCESS;
@@ -1509,11 +1621,25 @@ static SLresult engine_CreateAudioPlayer(void *self, void **pPlayer,
                                           SLuint32 numInterfaces,
                                           const SLInterfaceID *pInterfaceIds,
                                           const SLBoolean *pInterfaceRequired) {
-  (void)self; (void)pAudioSnk; (void)numInterfaces;
-  (void)pInterfaceIds; (void)pInterfaceRequired;
-
-  debugPrintf("SL: CreateAudioPlayer(self=%p pPlayer=%p pSrc=%p pSnk=%p)\n",
-              self, (void *)pPlayer, pAudioSrc, pAudioSnk);
+  debugPrintf("SL: CreateAudioPlayer(self=%p pPlayer=%p pSrc=%p pSnk=%p) interfaces=%u\\n",
+              self, (void *)pPlayer, pAudioSrc, pAudioSnk, numInterfaces);
+  if ((uintptr_t)pAudioSnk > 0x100000u) {
+    SLDataSink *sink = (SLDataSink *)pAudioSnk;
+    if ((uintptr_t)sink->pLocator > 0x100000u) {
+      typedef struct { SLuint32 locatorType; void *outputMix; } OutputMixLoc;
+      OutputMixLoc *mixloc = (OutputMixLoc *)sink->pLocator;
+      debugPrintf("SL: audioSnk pLocator=%p pFormat=%p locatorType=0x%x outputMix=%p expected=%p state=%u\\n",
+                  sink->pLocator, sink->pFormat, mixloc->locatorType,
+                  mixloc->outputMix, (void *)&g_outmix_ptr, g_outmix_state);
+    } else {
+      debugPrintf("SL: audioSnk invalid locator=%p pFormat=%p\\n",
+                  sink->pLocator, sink->pFormat);
+    }
+  }
+  for (SLuint32 n = 0; n < numInterfaces && n < 8; n++)
+    debugPrintf("SL: Player interface[%u] iid=%p required=%u\\n", n,
+                pInterfaceIds ? pInterfaceIds[n] : NULL,
+                pInterfaceRequired ? pInterfaceRequired[n] : 0u);
   ensure_audio_initialized();
 
   AudioPlayer *p = alloc_player();
@@ -1532,7 +1658,8 @@ static SLresult engine_CreateAudioPlayer(void *self, void **pPlayer,
       if (audio_trace_enabled())
         debugPrintf("SL: locator type=0x%x arg=%u interfaces=%u\n",
                     loc->locatorType, loc->numBuffers, numInterfaces);
-      if (loc->locatorType == SL_DATALOCATOR_BUFFERQUEUE) {
+      if (loc->locatorType == SL_DATALOCATOR_BUFFERQUEUE ||
+          loc->locatorType == SL_DATALOCATOR_ANDROIDSIMPLEBUFFERQUEUE) {
         p->queue_capacity = loc->numBuffers;
       } else if (loc->locatorType == 0x800007bc /* SL_DATALOCATOR_ANDROIDFD */) {
         /* { SLuint32 type; SLint32 fd; SLAint64 offset; SLAint64 length; } */
@@ -1593,8 +1720,18 @@ static void *g_engine_obj_vtable[8];
 static void *g_engine_obj_ptr;
 static void *g_engine_itf_vtable[16];
 static void *g_engine_itf_ptr;
+static SLuint32 g_engine_state = SL_OBJECT_STATE_UNREALIZED;
 
-static SLresult engine_obj_Realize(void *self, SLBoolean async) { (void)self; (void)async; return SL_RESULT_SUCCESS; }
+static SLresult engine_obj_Realize(void *self, SLBoolean async) {
+  (void)self; (void)async;
+  g_engine_state = SL_OBJECT_STATE_REALIZED;
+  return SL_RESULT_SUCCESS;
+}
+static SLresult engine_obj_GetState(void *self, SLuint32 *pState) {
+  (void)self;
+  if (pState) *pState = g_engine_state;
+  return SL_RESULT_SUCCESS;
+}
 
 static SLresult engine_obj_GetInterface(void *self, SLInterfaceID iid, void **pInterface) {
   (void)self;
@@ -1640,6 +1777,7 @@ static void init_engine(void) {
 
   for (int i = 0; i < 8; i++) g_engine_obj_vtable[i] = (void *)stub_success;
   g_engine_obj_vtable[0] = (void *)engine_obj_Realize;
+  g_engine_obj_vtable[2] = (void *)engine_obj_GetState;
   g_engine_obj_vtable[3] = (void *)engine_obj_GetInterface;
   g_engine_obj_vtable[6] = (void *)engine_obj_Destroy;
   g_engine_obj_ptr = g_engine_obj_vtable;

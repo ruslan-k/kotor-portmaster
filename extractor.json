@@ -4,7 +4,7 @@
   "version": "1.0.10-53-universal-2",
   "title": "STAR WARS: KOTOR",
   "abi_order": [
-    "armeabi-v7a"
+    "arm64-v8a"
   ],
   "input": {
     "search_dirs": [
@@ -140,6 +140,22 @@
       }
     },
     {
+      "id": "sdk-aarch64-libEOSSDK-14",
+      "source": {
+        "kind": "entry",
+        "patterns": [
+          "lib/{abi}/libEOSSDK.so"
+        ]
+      },
+      "destination": "libEOSSDK.so",
+      "validate": {
+        "type": "file",
+        "elf_machine": "{abi}",
+        "min_size": 10000000,
+        "max_size": 40000000
+      }
+    },
+    {
       "id": "assets-shaders-font-53",
       "source": {
         "kind": "entries",
@@ -231,7 +247,7 @@
     {
       "path": "libKOTOR.so",
       "type": "file",
-      "elf_machine": "armeabi-v7a",
+      "elf_machine": "arm64-v8a",
       "min_size": 4500000,
       "max_size": 9000000
     },
@@ -266,6 +282,7 @@
     "libhidapi.so",
     "libLzmaLib.so",
     "libminiz.so",
+    "libEOSSDK.so",
     "assets",
     "main.obb",
     "patch.obb"

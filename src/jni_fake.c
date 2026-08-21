@@ -12,9 +12,12 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include "config.h"
 #include "kotor_language.h"
+#include "so_util.h"
 #include "util.h"
 #include "jni_fake.h"
 
@@ -93,6 +96,16 @@ static juint call_boolean(const char *name, va_list va) {
     return 0;
   if (!strcmp(name, "GetDisableSetSwapIntervalCall"))
     return 0;
+  if (!strcmp(name, "checkInit")) {
+    if (jni_trace_enabled())
+      debugPrintf("JNI checkInit -> true\\n");
+    return 1;
+  }
+  if (!strcmp(name, "supportsLowLatency")) {
+    if (jni_trace_enabled())
+      debugPrintf("JNI supportsLowLatency -> false\\n");
+    return 0;
+  }
   if (strstr(name, "onnect") || strstr(name, "Network") || strstr(name, "Available"))
     return 1;
   return 0;
@@ -101,9 +114,39 @@ static void *call_object(const char *name, va_list va) {
   (void)va;
   return jni_make_object(name && *name ? name : "object");
 }
-static void call_void(const char *name, va_list va) { (void)name; (void)va; }
+static void call_void(const char *name, va_list va) {
+  (void)va;
+  if (name && !strcmp(name, "loginGooglePlay")) {
+    typedef void (*native_signin_fn)(void *, void *);
+    uintptr_t addr = so_find_addr_safe(
+        "Java_com_aspyr_kotor_KOTOR_nativeSignIn");
+    debugPrintf("JNI loginGooglePlay -> nativeSignIn=%p\\n", (void *)addr);
+    if (addr)
+      ((native_signin_fn)addr)(fake_env, jni_make_object("com/aspyr/kotor/KOTOR"));
+  }
+}
 static juint call_int(const char *name) {
   if (!strcmp(name, "GetScreenHeightPixel")) return (juint)screen_height;
+  if (!strcmp(name, "getOutputSampleRate")) {
+    /* org.fmod.AudioDevice.getOutputSampleRate() is queried by FMOD's
+     * OpenSL backend before it creates the PCM player. Returning zero makes
+     * FMOD fall back to its 24 kHz Android default while SDL is opened at
+     * 44.1 kHz, which fails the output self-test with FMOD_ERR_INTERNAL. */
+    if (jni_trace_enabled())
+      debugPrintf("JNI getOutputSampleRate -> 44100\\n");
+    return 44100;
+  }
+  if (!strcmp(name, "getOutputChannels") ||
+      !strcmp(name, "getOutputChannelCount")) {
+    if (jni_trace_enabled())
+      debugPrintf("JNI %s -> 2\\n", name);
+    return 2;
+  }
+  if (!strcmp(name, "getOutputBlockSize")) {
+    if (jni_trace_enabled())
+      debugPrintf("JNI getOutputBlockSize -> 512 frames\\n");
+    return 512;
+  }
   if (!strcmp(name, "getCurrentLanguage")) {
     const char *code = getenv("NXPORT_LANGUAGE");
     const juint language = (juint)kotor_language_id_from_code(code);
@@ -218,7 +261,13 @@ static void *j_NewObjectArray(void *e, int len, void *c, void *init) {
 
 extern void *fake_vm;
 static juint j_RegisterNatives(void *e, void *c, void *m, int n) { (void)e; (void)c; (void)m; (void)n; return 0; }
-static juint j_GetJavaVM(void *e, void **vm) { (void)e; *vm = fake_vm; return JNI_OK; }
+static juint j_GetJavaVM(void *e, void **vm) {
+  (void)e;
+  if (vm) *vm = fake_vm;
+  if (jni_trace_enabled())
+    debugPrintf("JNI GetJavaVM -> vm=%p rc=0\\n", fake_vm);
+  return JNI_OK;
+}
 static juint j_ExceptionCheck(void *e) { (void)e; return 0; }
 static void *j_ExceptionOccurred(void *e) { (void)e; return NULL; }
 static void j_void_1(void *e) { (void)e; }
@@ -235,9 +284,28 @@ static void **env_table_ptr = env_table;
 void *fake_env = &env_table_ptr;
 
 static juint vm_DestroyJavaVM(void *vm) { (void)vm; return JNI_OK; }
-static juint vm_AttachCurrentThread(void *vm, void **env, void *args) { (void)vm; (void)args; if (env) *env = fake_env; return JNI_OK; }
-static juint vm_DetachCurrentThread(void *vm) { (void)vm; return JNI_OK; }
-static juint vm_GetEnv(void *vm, void **env, int v) { (void)vm; (void)v; if (env) *env = fake_env; return JNI_OK; }
+static juint vm_AttachCurrentThread(void *vm, void **env, void *args) {
+  (void)vm; (void)args;
+  if (env) *env = fake_env;
+  if (jni_trace_enabled())
+    debugPrintf("JNI AttachCurrentThread tid=%d env=%p rc=0\\n",
+                (int)syscall(SYS_gettid), fake_env);
+  return JNI_OK;
+}
+static juint vm_DetachCurrentThread(void *vm) {
+  (void)vm;
+  if (jni_trace_enabled())
+    debugPrintf("JNI DetachCurrentThread tid=%d rc=0\\n", (int)syscall(SYS_gettid));
+  return JNI_OK;
+}
+static juint vm_GetEnv(void *vm, void **env, int v) {
+  (void)vm;
+  if (env) *env = fake_env;
+  if (jni_trace_enabled())
+    debugPrintf("JNI GetEnv tid=%d version=0x%x env=%p rc=0\\n",
+                (int)syscall(SYS_gettid), v, fake_env);
+  return JNI_OK;
+}
 
 static void *vm_table[8];
 static void **vm_table_ptr = vm_table;

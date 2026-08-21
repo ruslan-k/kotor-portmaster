@@ -1,5 +1,6 @@
 # Binarios construidos (saem do build_universal.sh; vao na release, nao no git)
 kotor-nextos
+kotor-nextos-aarch64
 kotor-universal
 libkotor_input-universal.so
 kotor

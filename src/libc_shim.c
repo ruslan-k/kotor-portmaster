@@ -724,6 +724,19 @@ long AAsset_seek_fake(void *asset, long off, int whence) {
 }
 long AAsset_getLength_fake(void *asset) { Asset *a = asset; return a ? a->size : 0; }
 long AAsset_getRemainingLength_fake(void *asset) { Asset *a = asset; return a ? a->size - ftell(a->f) : 0; }
+int64_t AAsset_seek64_fake(void *asset, int64_t off, int whence) {
+  Asset *a = asset;
+  if (!a || fseeko(a->f, (off_t)off, whence) < 0) return -1;
+  return (int64_t)ftello(a->f);
+}
+int64_t AAsset_getLength64_fake(void *asset) {
+  Asset *a = asset;
+  return a ? (int64_t)a->size : 0;
+}
+int64_t AAsset_getRemainingLength64_fake(void *asset) {
+  Asset *a = asset;
+  return a ? (int64_t)a->size - (int64_t)ftello(a->f) : 0;
+}
 
 // ---------------------------------------------------------------------------
 // ANativeWindow: the wrapper owns the real window (SDL); hand back dummy tokens

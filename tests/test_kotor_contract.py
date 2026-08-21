@@ -2,7 +2,7 @@
 """Hermetic release-contract gate for the KOTOR universal port.
 
 Audits the generated launcher, the BYO recipe, the release manifest and the
-ARMHF ELF. It never executes owner Android code.
+AArch64 ELF. It never executes owner Android code.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ def check_launcher_is_generated():
     nxport = load_json(PORT / "nxport.json")
     require(nxport["schema_version"] == 2, "nxport schema drift")
     require(nxport["id"] == "kotor", "wrong port id")
-    require(nxport["architecture"] == "armv7", "this port is 32-bit ARM")
+    require(nxport["architecture"] == "aarch64", "this port is AArch64")
     require(nxport["executable"] == "kotor-nextos", "wrong executable")
 
     # The launcher generator is internal NextOS tooling and is not
@@ -76,9 +76,7 @@ def check_launcher_is_generated():
                 "launcher_contract.version does not match the vendored VERSION")
 
     launcher = (PORT / nxport["launcher_name"]).read_text(encoding="utf-8")
-    # nxrelease refuses an armv7 package whose launcher lacks this marker:
-    # some firmwares read it to pick the 32-bit library path.
-    require('PORT_32BIT="Y"' in launcher, "armv7 launcher lost PORT_32BIT")
+    require('PORT_32BIT="N"' in launcher, "AArch64 launcher must not select ARMhf")
     require('/userdata/system/.local/share/PortMaster' in launcher,
             "Knulli PortMaster root is missing from the launcher")
     require('export NXCOMPAT_PORTMASTER_DIR="$controlfolder"' in launcher,
@@ -111,7 +109,7 @@ def check_recipe():
     run(sys.executable, "-B", str(PORT / "nxextract/nxextract.py"),
         "recipe-check", "--recipe", str(PORT / "extractor.json"))
     recipe = load_json(PORT / "extractor.json")
-    require(recipe["abi_order"] == ["armeabi-v7a"], "recipe must target armhf")
+    require(recipe["abi_order"] == ["arm64-v8a"], "recipe must target AArch64")
     committed = set(recipe["commit"])
     for rule in recipe["extract"]:
         root = rule["destination"].split("/")[0]
@@ -135,14 +133,14 @@ def check_manifest_pins():
 
 
 def check_public_elf():
-    require(PUBLIC_ELF.exists(), "the ARMHF executable is missing")
+    require(PUBLIC_ELF.exists(), "the AArch64 executable is missing")
     header = run("readelf", "-hW", str(PUBLIC_ELF))
-    require("ELF32" in header, "the public executable must stay 32-bit")
-    require("ARM" in header, "the public executable must be ARM")
+    require("ELF64" in header, "the public executable must be 64-bit")
+    require("AArch64" in header, "the public executable must be AArch64")
 
     program = run("readelf", "-lW", str(PUBLIC_ELF))
-    require("/lib/ld-linux-armhf.so.3" in program,
-            "armhf hard-float interpreter expected")
+    require("/lib/ld-linux-aarch64.so.1" in program,
+            "AArch64 interpreter expected")
 
     versions = run("readelf", "--version-info", str(PUBLIC_ELF))
     highest = max(

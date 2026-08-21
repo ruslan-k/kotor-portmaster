@@ -13,7 +13,7 @@
       "generator": "nxbootstrap",
       "version": "0.6.5",
       "config_path": "kotor/nxport.json",
-      "config_sha256": "eca7a4cdc56a15b9c66e18e0189321af4645cd8830548c7c55748a7fb304072d"
+      "config_sha256": "8de9c0b4aaf0b1d898095acef7a6065f19af3ffeb3aa32f4917ddcd537ad15f5"
     },
     "port_dir": "kotor",
     "license": {
@@ -37,7 +37,7 @@
     "runtime_env_path": "kotor/nxextract/nxextract-runtime-env.sh",
     "runtime_env_sha256": "332919a9960d4317563b647f9932d1a4367da147a425fe2f78eafd706f01563f",
     "recipe_path": "kotor/extractor.json",
-    "recipe_sha256": "e34903d0af67a30e4713facf2ab1e33d7242da25995b616d8089973bf50194c6"
+    "recipe_sha256": "88878dd088e6815b16fc061ffbfe883b53b3d1fb5895141c0d0308827622a226"
   },
   "dependencies": [
     {
@@ -54,55 +54,55 @@
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
-      "soname": "ld-linux-armhf.so.3",
+      "architecture": "aarch64",
+      "soname": "ld-linux-aarch64.so.1",
       "provider": "firmware"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libEGL.so.1",
       "provider": "firmware"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libGLESv2.so.2",
       "provider": "firmware"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libSDL2-2.0.so.0",
       "provider": "portmaster"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libc.so.6",
       "provider": "glibc-base"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libdl.so.2",
       "provider": "glibc-base"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libm.so.6",
       "provider": "glibc-base"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libpthread.so.0",
       "provider": "glibc-base"
     },
     {
       "namespace": "linux",
-      "architecture": "armv7",
+      "architecture": "aarch64",
       "soname": "libstdc++.so.6",
       "provider": "firmware"
     }
@@ -110,7 +110,7 @@
   "portmaster_metadata": {
     "port_json": {
       "path": "kotor/port.json",
-      "sha256": "cc835e8bbe18936a94e8c3417f0276c56eb36c61a6a1901aea9c1b2a3c0416cf"
+      "sha256": "4efd550cd760d612393e746d64e2926f07e71c3014c67bee280883505b0f94ae"
     },
     "images": []
   },
@@ -120,26 +120,26 @@
       "target": "Star Wars KOTOR.sh",
       "kind": "launcher",
       "mode": "0755",
-      "sha256": "ff74eb1f8f5b3738afac15528de3cdb44cc592a8ce353f5636e9e3089d0a2561"
+      "sha256": "0d1c0d1b9b88bc498854b70dfdb667dcd3c089857db45862abc2f7d60454e882"
     },
     {
       "source": "nxport.json",
       "target": "kotor/nxport.json",
       "kind": "nxbootstrap-config",
       "mode": "0644",
-      "sha256": "eca7a4cdc56a15b9c66e18e0189321af4645cd8830548c7c55748a7fb304072d"
+      "sha256": "8de9c0b4aaf0b1d898095acef7a6065f19af3ffeb3aa32f4917ddcd537ad15f5"
     },
     {
       "source": "kotor-nextos",
       "target": "kotor/kotor-nextos",
       "kind": "project-linux",
       "mode": "0755",
-      "sha256": "6775010055dbfc1d285c64a4410aff9fb520cc9360846e4ca3ad0ced49d5e4a0",
-      "architecture": "armv7",
+      "sha256": "9493742e367d2f5a3815f45826020ec72f221ea9ebf7c71b06448895bf292447",
+      "architecture": "aarch64",
       "build_profile": "universal-low-glibc",
       "provenance": "build_universal.sh; pinned offline Debian Buster image; ARMHF toolchain pinned internally; NextOS sysroot used for headers only",
       "needed": [
-        "ld-linux-armhf.so.3",
+        "ld-linux-aarch64.so.1",
         "libEGL.so.1",
         "libGLESv2.so.2",
         "libSDL2-2.0.so.0",
@@ -212,14 +212,14 @@
       "target": "kotor/extractor.json",
       "kind": "nxextract-recipe",
       "mode": "0644",
-      "sha256": "e34903d0af67a30e4713facf2ab1e33d7242da25995b616d8089973bf50194c6"
+      "sha256": "88878dd088e6815b16fc061ffbfe883b53b3d1fb5895141c0d0308827622a226"
     },
     {
       "source": "nxextract-version.txt",
       "target": "kotor/nxextract-version.txt",
       "kind": "payload",
       "mode": "0644",
-      "sha256": "09b045a274c3bd13b49c5dde2ae7c36b5f8aaadb160bc3ee289e4a812fe8c091"
+      "sha256": "6d35a3f42941c619a49ba7ef35f84d9f79778a55c001f76be29292a099d75a08"
     },
     {
       "source": "nxextract/nxextract.py",
@@ -269,7 +269,7 @@
       "target": "kotor/port.json",
       "kind": "portmaster-metadata",
       "mode": "0644",
-      "sha256": "cc835e8bbe18936a94e8c3417f0276c56eb36c61a6a1901aea9c1b2a3c0416cf"
+      "sha256": "4efd550cd760d612393e746d64e2926f07e71c3014c67bee280883505b0f94ae"
     }
   ],
   "exceptions": []

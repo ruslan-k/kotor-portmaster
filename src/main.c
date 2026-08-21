@@ -291,11 +291,15 @@ static void install_terminate_handlers(void) {
   signal(SIGPIPE, SIG_IGN);
 }
 
-/* ---- crash handler (armhf sigcontext) ------------------------------------- */
+/* ---- crash handler (ARM32/AArch64 sigcontext) ----------------------------- */
 static void crash_handler(int sig, siginfo_t *info, void *uctx) {
   ucontext_t *uc = (ucontext_t *)uctx;
   mcontext_t *m = &uc->uc_mcontext;
+#if defined(__aarch64__)
+  uintptr_t pc = (uintptr_t)m->pc, lr = (uintptr_t)m->regs[30];
+#else
   uintptr_t pc = m->arm_pc, lr = m->arm_lr;
+#endif
 
   /* FMOD's non-logging Android build uses raise/tgkill(SIGBUS/SIGSEGV) as a
    * debugger assertion.  SI_USER/SI_TKILL have si_code <= 0 and are distinct
@@ -318,11 +322,20 @@ static void crash_handler(int sig, siginfo_t *info, void *uctx) {
     fprintf(stderr, "PC in libKOTOR +0x%lx\n", (unsigned long)(pc - g_kotor_lo));
   if (lr >= g_kotor_lo && lr < g_kotor_hi)
     fprintf(stderr, "LR in libKOTOR +0x%lx\n", (unsigned long)(lr - g_kotor_lo));
+#if defined(__aarch64__)
+  fprintf(stderr, "  x0=%016lx x1=%016lx x2=%016lx x3=%016lx x4=%016lx x5=%016lx\n",
+          (unsigned long)m->regs[0], (unsigned long)m->regs[1],
+          (unsigned long)m->regs[2], (unsigned long)m->regs[3],
+          (unsigned long)m->regs[4], (unsigned long)m->regs[5]);
+  uintptr_t sp = (uintptr_t)m->sp; int n = 0;
+  for (uintptr_t a = sp; a < sp + 0x3000 && n < 24; a += sizeof(uintptr_t)) {
+#else
   fprintf(stderr, "  r0=%08lx r1=%08lx r2=%08lx r3=%08lx r4=%08lx r5=%08lx\n",
           (unsigned long)m->arm_r0, (unsigned long)m->arm_r1, (unsigned long)m->arm_r2,
           (unsigned long)m->arm_r3, (unsigned long)m->arm_r4, (unsigned long)m->arm_r5);
   uintptr_t sp = m->arm_sp; int n = 0;
-  for (uintptr_t a = sp; a < sp + 0x3000 && n < 24; a += 4) {
+  for (uintptr_t a = sp; a < sp + 0x3000 && n < 24; a += sizeof(uintptr_t)) {
+#endif
     uintptr_t v = *(uintptr_t *)a;
     if (v >= g_kotor_lo && v < g_kotor_hi) { fprintf(stderr, "  libKOTOR+0x%lx\n", (unsigned long)(v - g_kotor_lo)); n++; }
   }
@@ -338,7 +351,8 @@ static void install_crash_handler(void) {
 }
 
 /* ---- one module: load into its own RWX heap, resolve, init, snapshot ------ */
-static int load_module(const char *name, int heap_mb, int snapshot) {
+static int load_module_ex(const char *name, int heap_mb, int snapshot,
+                          int run_android_lifecycle) {
   size_t hs = (size_t)heap_mb * 1024 * 1024;
   void *heap = mmap(NULL, hs, PROT_READ | PROT_WRITE | PROT_EXEC,
                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -356,14 +370,15 @@ static int load_module(const char *name, int heap_mb, int snapshot) {
 
   so_finalize();
   so_flush_caches();
-  so_execute_init_array();   /* static C++ constructors (ObbFile, FMod, ...) */
+  if (run_android_lifecycle)
+    so_execute_init_array(); /* static C++ constructors (ObbFile, FMod, ...) */
 
   /* Android's native loader invokes a library's JNI_OnLoad immediately after
    * its ELF constructors, passing the process JavaVM.  FMOD stores that VM and
    * resolves its org/fmod classes here; omitting this native lifecycle step
    * leaves the Android output driver with zero/invalid device metadata. */
   uintptr_t jni_onload_addr = so_find_addr_safe("JNI_OnLoad");
-  if (jni_onload_addr) {
+  if (run_android_lifecycle && jni_onload_addr) {
     int version = ((jni_onload_fn)jni_onload_addr)(fake_vm, NULL);
     debugPrintf("%s: JNI_OnLoad(%p) -> 0x%x\n", name, fake_vm, version);
     if (version <= 0) {
@@ -387,6 +402,10 @@ static int load_module(const char *name, int heap_mb, int snapshot) {
     if (t && n > 0) { comb_append(t, n); debugPrintf("%s: +%d exported symbols\n", name, n); }
   }
   return 0;
+}
+
+static int load_module(const char *name, int heap_mb, int snapshot) {
+  return load_module_ex(name, heap_mb, snapshot, 1);
 }
 
 /* ---- screen geometry ------------------------------------------------------
@@ -535,6 +554,10 @@ int main(int argc, char *argv[]) {
   jni_init();
 
   /* dependency order: leaves first, each becomes a symbol source for the next */
+  /* EOS SDK is an arm64-v8a dependency of libKOTOR. It is not used as the
+   * platform online service here, but its exported symbols and constructors
+   * must be present before the engine module is relocated. */
+  if (load_module_ex("libEOSSDK.so", 48, 1, 0) < 0) return 1;
   if (load_module("libLzmaLib.so",     8,  1) < 0 ||
       kotor_framework_android_module_initialized(0u) != 0) return 1;
   if (load_module("libminiz.so",       8,  1) < 0 ||

@@ -108,10 +108,24 @@ static CondEntry *cond_find_locked(pthread_cond_t_bionic *key,
 }
 
 static int attr_static_init(pthread_attr_t_bionic *attr) {
-  if (attr->magic != 0x42424242) {
-    attr->magic = 0x42424242;
+  if (!attr)
+    return EINVAL;
+  if (attr->magic != 0x42424242 || !attr->real_ptr) {
     attr->real_ptr = malloc(sizeof(pthread_attr_t));
-    return pthread_attr_init(attr->real_ptr);
+    if (!attr->real_ptr) {
+      debugPrintf("PTHREAD attr_init attr=%p -> ENOMEM\\n", (void *)attr);
+      return ENOMEM;
+    }
+    int ret = pthread_attr_init(attr->real_ptr);
+    if (ret == 0)
+      attr->magic = 0x42424242;
+    else {
+      free(attr->real_ptr);
+      attr->real_ptr = NULL;
+    }
+    debugPrintf("PTHREAD attr_init attr=%p real=%p ret=%d\\n",
+                (void *)attr, (void *)attr->real_ptr, ret);
+    return ret;
   }
   return 0;
 }
@@ -225,7 +239,11 @@ typedef struct {
 static void *thread_trampoline(void *p) {
   ThreadStart s = *(ThreadStart *)p;
   free(p);
+  debugPrintf("PTHREAD start tid=%lu fn=%p arg=%p\\n",
+              (unsigned long)pthread_self(), s.start, s.arg);
   void *ret = s.start(s.arg);
+  debugPrintf("PTHREAD exit tid=%lu fn=%p ret=%p\\n",
+              (unsigned long)pthread_self(), s.start, ret);
   // a thread exiting while owning the GL context would orphan it forever
   extern void egl_gl_ownership_release(void);
   egl_gl_ownership_release();
@@ -235,21 +253,31 @@ static void *thread_trampoline(void *p) {
 int pthread_create_soloader(pthread_t *thread, const pthread_attr_t_bionic *attr,
                             void *(*start)(void *), void *param) {
   ThreadStart *s = malloc(sizeof(*s));
+  if (!s) {
+    debugPrintf("PTHREAD create fn=%p arg=%p -> ENOMEM\\n", start, param);
+    return ENOMEM;
+  }
   s->start = start;
   s->arg = param;
 
   pthread_attr_t a;
+  size_t want = 2 * 1024 * 1024;
   pthread_attr_init(&a);
-  pthread_attr_setstacksize(&a, 2 * 1024 * 1024);
+  pthread_attr_setstacksize(&a, want);
   if (attr) {
     attr_static_init((pthread_attr_t_bionic *)attr);
-    size_t want = 0;
-    if (attr->real_ptr && pthread_attr_getstacksize(attr->real_ptr, &want) == 0 &&
-        want > 2 * 1024 * 1024)
+    size_t requested = 0;
+    if (attr->real_ptr && pthread_attr_getstacksize(attr->real_ptr, &requested) == 0 &&
+        requested > want) {
+      want = requested;
       pthread_attr_setstacksize(&a, want);
+    }
   }
 
   int ret = pthread_create(thread, &a, thread_trampoline, s);
+  debugPrintf("PTHREAD create fn=%p arg=%p attr=%p stack=%zu ret=%d thread=%lu\\n",
+              start, param, (void *)attr, want, ret,
+              (unsigned long)((ret == 0 && thread) ? *thread : 0));
   pthread_attr_destroy(&a);
   if (ret != 0)
     free(s);
@@ -508,25 +536,42 @@ int pthread_cond_timedwait_monotonic_soloader(
 }
 
 int pthread_attr_init_soloader(pthread_attr_t_bionic *attr) {
-  if (!attr) return EINVAL;
-  return attr_static_init(attr);
+  int ret = attr ? attr_static_init(attr) : EINVAL;
+  debugPrintf("PTHREAD attr_init_soloader attr=%p ret=%d\\n", (void *)attr, ret);
+  return ret;
 }
 int pthread_attr_destroy_soloader(pthread_attr_t_bionic *attr) {
-  if (!attr || attr->magic != 0x42424242) return 0;
-  int ret = pthread_attr_destroy(attr->real_ptr);
+  if (!attr || attr->magic != 0x42424242) {
+    debugPrintf("PTHREAD attr_destroy attr=%p skipped\\n", (void *)attr);
+    return 0;
+  }
+  int ret = attr->real_ptr ? pthread_attr_destroy(attr->real_ptr) : 0;
   free(attr->real_ptr);
+  attr->real_ptr = NULL;
   attr->magic = 0;
+  debugPrintf("PTHREAD attr_destroy attr=%p ret=%d\\n", (void *)attr, ret);
   return ret;
 }
 int pthread_attr_setdetachstate_soloader(pthread_attr_t_bionic *attr, int state) {
-  if (!attr) return -1;
-  attr_static_init(attr);
-  return pthread_attr_setdetachstate(attr->real_ptr, state);
+  if (!attr) return EINVAL;
+  int ret = attr_static_init(attr);
+  if (ret == 0 && attr->real_ptr)
+    ret = pthread_attr_setdetachstate(attr->real_ptr, state);
+  debugPrintf("PTHREAD attr_setdetachstate attr=%p state=%d real=%p ret=%d\\n",
+              (void *)attr, state, (void *)attr->real_ptr, ret);
+  return ret;
 }
 int pthread_attr_setstacksize_soloader(pthread_attr_t_bionic *attr, size_t stacksize) {
-  if (!attr) return -1;
-  attr_static_init(attr);
-  return pthread_attr_setstacksize(attr->real_ptr, stacksize);
+  if (!attr) return EINVAL;
+  int ret = attr_static_init(attr);
+  size_t applied = stacksize;
+  if (applied < 2 * 1024 * 1024)
+    applied = 2 * 1024 * 1024;
+  if (ret == 0 && attr->real_ptr)
+    ret = pthread_attr_setstacksize(attr->real_ptr, applied);
+  debugPrintf("PTHREAD attr_setstacksize attr=%p requested=%zu applied=%zu real=%p ret=%d\\n",
+              (void *)attr, stacksize, applied, (void *)attr->real_ptr, ret);
+  return ret;
 }
 
 // render-thread role hint set from main.c after resolve

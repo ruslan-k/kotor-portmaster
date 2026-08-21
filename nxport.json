@@ -1,5 +1,5 @@
 {
-  "architecture": "armv7",
+  "architecture": "aarch64",
   "argument_mode": "none",
   "enabled_quirks": [],
   "executable": "kotor-nextos",
@@ -25,7 +25,7 @@
   "private_library_paths": [],
   "required_capabilities": [
     "host.portmaster",
-    "host.armhf-libs",
+    "host.aarch64-libs",
     "graphics.window",
     "graphics.gles2",
     "graphics.egl",
@@ -44,6 +44,7 @@
     "libhidapi.so",
     "libLzmaLib.so",
     "libminiz.so",
+    "libEOSSDK.so",
     "main.obb",
     "patch.obb",
     "assets/kotor.vert"

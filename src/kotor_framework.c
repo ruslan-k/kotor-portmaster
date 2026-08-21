@@ -108,7 +108,12 @@ static int kotor_validate_guest(const char *path) {
   nxloader_module_info info;
   nxloader_result result;
   nxloader_config_init(&config);
-  config.expected_arch = NXLOADER_ARCH_ARMV7;
+  config.expected_arch =
+#if defined(__aarch64__)
+      NXLOADER_ARCH_AARCH64;
+#else
+      NXLOADER_ARCH_ARMV7;
+#endif
   config.log = kotor_loader_log;
   result = nxloader_module_create(&config, &module);
   if (result == NXLOADER_OK)
@@ -215,7 +220,7 @@ static int kotor_android_commit(nxandroid_phase phase, size_t module_index) {
 int kotor_framework_preflight(const char *game_dir) {
   static const char *const guests[] = {
       "libLzmaLib.so", "libminiz.so", "libfreetype.so", "libfmod.so",
-      "libhidapi.so", "libandroid_port.so", "libKOTOR.so",
+      "libhidapi.so", "libandroid_port.so", "libEOSSDK.so", "libKOTOR.so",
   };
   nxcompat_probe_options probe_options;
   nxcompat_plan_options plan_options;
@@ -238,7 +243,12 @@ int kotor_framework_preflight(const char *game_dir) {
   memset(&plan_options, 0, sizeof(plan_options));
   plan_options.api_version = NXCOMPAT_API_VERSION;
   plan_options.struct_size = sizeof(plan_options);
-  plan_options.runtime_arch = NXCOMPAT_ARCH_ARMV7;
+  plan_options.runtime_arch =
+#if defined(__aarch64__)
+      NXCOMPAT_ARCH_AARCH64;
+#else
+      NXCOMPAT_ARCH_ARMV7;
+#endif
   plan_options.policy_flags = NXCOMPAT_POLICY_AUTOMATIC_SAFE;
   if (nxcompat_plan_environment_v2(&kotor_framework.host, &plan_options,
                                    &kotor_framework.plan) != NXCOMPAT_OK ||
