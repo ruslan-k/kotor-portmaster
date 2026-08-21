@@ -1,8 +1,6 @@
-# Star Wars: Knights of the Old Republic — universal ARMv7 port (BYO game data)
+# Star Wars: Knights of the Old Republic — AArch64 port (BYO game data)
 
 **🌐 Language / Idioma:** [🇬🇧 English](#-english) · [🇧🇷 Português](#-português)
-
-![KOTOR title screen on NextOS Mali-450, 1280x720](screenshots/mali450-title-1280x720.png)
 
 ## Community
 
@@ -11,7 +9,7 @@ Questions, device reports and help: **<https://discord.gg/DHfY62eDNN>**
 ## 🇬🇧 English
 
 The original Aspyr Android release of **Star Wars: Knights of the Old Republic**
-running natively on Linux handhelds through our ARMv7 so-loader. The game keeps
+running natively on Linux handhelds through our AArch64 so-loader. The game keeps
 its own Odyssey/SDL2 runtime flow: native constructors, `JNI_OnLoad`, Android
 lifecycle handshake, OBB mounting and `SDL_main` all execute in their original
 order.
@@ -24,26 +22,26 @@ extracts, validates and installs everything on first launch.
 
 | Device / firmware | Status |
 |---|---|
-| NextOS Elite (Amlogic, Mali-450, fbdev) | validated physically |
-| R36S / R36T (ArkOS, RK3326, Mali-G31) | validated physically |
-| Other AArch64 CFWs with 32-bit GL stack | untested — capability-detected, reports welcome |
+| TSPS (TrimUI Smart Pro, Spruce/Longan) | validated physically |
+| NextOS / ArkOS / other AArch64 CFWs | capability-detected, reports welcome |
 
-The public runtime requires at most `GLIBC_2.28` and a 32-bit ARM (armhf)
-EGL/GLES2 stack on the device. Resolution is read from the real display
-(DRM connector → fbdev), never hard-coded.
+The public runtime is an AArch64 executable (`EM_AARCH64`) requiring at most
+`GLIBC_2.28` and a 64-bit EGL/GLES2 stack on the device, and loads the
+**arm64-v8a** Android libraries (including `libEOSSDK.so`). Resolution is read
+from the real display (DRM connector → fbdev), never hard-coded.
 
-The release uses the complete NextOS framework without replacing the game's
-native flow: `nxbootstrap` performs capability-based launch and extraction;
-`nxcompat`, `nxloader` and `nxandroid` validate the host, guest ELFs and
-lifecycle order; `nxgl`, `nxaudio` and `nxinput` publish evidence from the
-window, audio device and controller that KOTOR actually opened. The graphics
-bridge observes the engine-owned context and never creates a second window or
-GL context.
+The release uses the complete NextOS framework without replacing the game's native flow:
+`nxbootstrap` performs capability-based launch and extraction; `nxcompat`, `nxloader`
+and `nxandroid` validate the host, guest ELFs and lifecycle order; `nxgl`,
+`nxaudio` and `nxinput` publish evidence from the window, audio device and controller
+that KOTOR actually opened. The graphics bridge observes the engine-owned context and
+never creates a second window or GL context.
 
 ### Installation
 
 1. Copy the port folder to your `ports/` directory (`/roms/ports`,
-   `/storage/roms/ports`, muOS/batocera layouts are auto-detected).
+   `/storage/roms/ports`, muOS/batocera layouts are auto-detected; the
+   PortMaster launcher places it under `ports/kotor/`).
 2. Put your APK and OBB cache (`.apk` + `.zip`/`.obb` files) inside
    `ports/kotor/gamedata/`.
 3. Optional: choose the game language in the visible `Star Wars KOTOR.sh`
@@ -67,19 +65,28 @@ GL context.
 | Start | Pause / game menu |
 | **Select + Start** | Save-safe exit |
 
-Built-in pads of the supported handhelds are normalized automatically
-(including the R36S "GO-Super Gamepad"); external pads go through SDL's
-regular controller database plus the PortMaster profile.
+Built-in pads of the supported handhelds are normalized automatically; external
+pads go through SDL's regular controller database plus the PortMaster profile.
 
 ### Build from source
 
 ```bash
-./build_universal.sh     # Debian Buster cross build, GLIBC <= 2.30 ceiling
+./build_aarch64.sh    # native AArch64 build, GLIBC <= 2.28 ceiling
 ```
 
-Produces one ARMHF executable, `kotor-nextos`. Controller normalization and
+Produces one AArch64 executable, `kotor-nextos`. Controller normalization and
 the framework are linked into that executable; there is no preload library and
 the release contains no `run.sh` compatibility layer.
+
+### FMOD audio
+
+The Android build expects Java `AudioTrack`. This port wires FMOD's native
+OpenSL backend into an SDL audio bridge (`KOTOR_FMOD_OPENSL=1`), so the
+OpenSL output self-tests cleanly at 44.1 kHz / 2 channels / 512 frames.
+The Google in-app login (`loginGooglePlay`) is emulated by invoking the engine's
+own `Java_com_aspyr_kotor_KOTOR_nativeSignIn` callback synchronously — a
+no-op login would otherwise leave the main thread blocked waiting for a callback that
+never arrives.
 
 ### Runtime settings
 
@@ -89,18 +96,27 @@ the release contains no `run.sh` compatibility layer.
 | `NXPORT_LANGUAGE` | Optional environment override using the same codes |
 | `KOTOR_W` / `KOTOR_H` | Manual resolution override (diagnostic only) |
 | `KOTOR_FMOD_OPENSL=1` | FMOD OpenSL output through the SDL bridge (default) |
+| `KOTOR_FMOD_OUTPUT` | Force a specific FMOD output (diagnostic only) |
+| `KOTOR_FMOD_IGNORE_INIT_ERROR` | Force `System::init` to succeed for playback A/B (diagnostic) |
+| `KOTOR_AUDIO_TRACE` / `KOTOR_JNI_TRACE` / `KOTOR_FMOD_TRACE` | Audio/JNI/FMOD trace logging |
 | `KOTOR_INPUT_REMAP=0` | Disable the built-in pad normalizer |
 | `KOTOR_TEX_16BIT=1` | Diagnostic 16-bit texture upload path |
 
 ### Source map
 
-- `src/main.c` — module order, lifecycle, OBB handshake, real-display probe.
+- `src/main.c` — module order, AArch64 lifecycle, OBB handshake, real-display probe.
 - `src/so_util.c` — ARM32 ELF loading, REL relocation and export snapshots.
-- `src/imports.c` — bionic imports, SDL/GLES boundary and FMOD selection.
+- `src/so_util_aarch64.c` — AArch64 (ELF64/`EM_AARCH64`) loading, RELA and
+  `R_AARCH64_*` relocations, AArch64 literal-load hooks.
+- `src/sdl_compat.c` — `SDL_ResetHint` shim for the older SDL2 floor.
+- `src/imports.c` — bionic imports, SDL/GLES boundary, FMOD selection and
+  AArch64/bionic fortify + EOS SDK shims.
 - `src/pthr.c` — bionic-to-glibc pthread object bridge.
-- `src/libc_shim.c` — filesystem, stdio, `stat` ABI and AAsset compatibility.
+- `src/libc_shim.c` — filesystem, stdio, `stat` ABI and AAsset/AAsset64
+  compatibility.
 - `src/softfp_shim.c` — softfp-to-hardfp libm/GLES2 calls.
-- `src/jni_fake.c` — minimal JavaVM/JNIEnv and Android activity values.
+- `src/jni_fake.c` — minimal JavaVM/JNIEnv, Android activity values, FMOD
+  sample-rate answers and Google Play login callback emulation.
 - `src/opensles_shim.c` — OpenSL buffer queues and MP3 streams over SDL audio.
 - `src/kotor_input.c` — linked per-pad raw joystick normalization profiles.
 - `src/kotor_framework.c` — capability probe, guest/lifecycle validation and
@@ -108,6 +124,10 @@ the release contains no `run.sh` compatibility layer.
 - `vendor/` — pinned runtime sources compiled into the reproducible build.
 - `nxport.json` / `Star Wars KOTOR.sh` — declarative contract and its
   self-contained launcher generated by the pinned `nxbootstrap` source.
+
+Build artifacts are produced by `build_aarch64.sh`; the ARMv7 `build_universal.sh`
+and its loader remain in history for older 32-bit only devices but the current release
+targets AArch64/arm64-v8a.
 
 ### Licenses
 
@@ -123,7 +143,7 @@ Lucasfilm, BioWare, Aspyr or Electronic Arts.
 
 A versão Android original da Aspyr de **Star Wars: Knights of the Old
 Republic** rodando nativamente em handhelds Linux através do nosso so-loader
-ARMv7. O port mantém o fluxo real da engine Odyssey/SDL2: construtores
+AArch64. O port mantém o fluxo real da engine Odyssey/SDL2: construtores
 nativos, `JNI_OnLoad`, ciclo de vida Android, montagem dos OBBs e `SDL_main`
 acontecem na ordem original.
 
@@ -135,13 +155,13 @@ embutido extrai, valida e instala tudo na primeira abertura.
 
 | Aparelho / firmware | Estado |
 |---|---|
-| NextOS Elite (Amlogic, Mali-450, fbdev) | validado fisicamente |
-| R36S / R36T (ArkOS, RK3326, Mali-G31) | validado fisicamente |
-| Outros CFWs AArch64 com stack GL 32-bit | não testado — detecção por capacidade; relatos são bem-vindos |
+| TSPS (TrimUI Smart Pro, Spruce/Longan) | validado fisicamente |
+| NextOS / ArkOS / outros CFWs AArch64 | detecção por capacidade; relatos são bem-vindos |
 
-O runtime público exige no máximo `GLIBC_2.28` e um stack EGL/GLES2 ARM
-32-bit (armhf) no aparelho. A resolução é lida do display real (conector DRM →
-fbdev), nunca cravada.
+O runtime público é um executável AArch64 (`EM_AARCH64`) que exige no máximo
+`GLIBC_2.28` e um stack EGL/GLES2 64-bit no aparelho, e carrega as
+bibliotecas Android **arm64-v8a** (incluindo `libEOSSDK.so`). A
+resolução é lida do display real (conector DRM → fbdev), nunca cravada.
 
 A release usa o framework NextOS completo sem substituir o fluxo nativo do
 jogo: `nxbootstrap` faz a inicialização e extração por capacidades;
@@ -164,21 +184,22 @@ nunca cria uma segunda janela ou contexto GL.
    ou diferente é reportado honestamente.
 5. Nas aberturas seguintes um marker rápido pula direto pro jogo.
 
-### Controles (padrão Xbox)
+### Áudio FMOD
 
-Analógico esquerdo move, direito controla a câmera; D-pad navega; A confirma,
-B cancela; LB/RB/LT/RT são as ações nativas; Start pausa; **Select + Start sai
-com segurança**. Os pads embutidos dos aparelhos suportados são normalizados
-automaticamente (incluindo o "GO-Super Gamepad" do R36S); controles externos
-usam o banco normal do SDL mais o perfil do PortMaster.
+O build Android espera Java `AudioTrack`. Este port liga o backend OpenSL do
+FMOD à ponte de áudio SDL (`KOTOR_FMOD_OPENSL=1`) e o caminho OpenSL
+passa no autoteste a 44,1 kHz / 2 canais / 512 quadros. O login do
+Google in-app (`loginGooglePlay`) é emulado chamando o callback nativo
+`Java_com_aspyr_kotor_KOTOR_nativeSignIn` da própria engine — um login no-op
+deixaria a thread principal bloqueada esperando um callback que nunca chega.
 
 ### Compilar
 
 ```bash
-./build_universal.sh     # cross-build Debian Buster, teto GLIBC <= 2.30
+./build_aarch64.sh    # build nativo AArch64, teto GLIBC <= 2.28
 ```
 
-O resultado é um único executável ARMHF, `kotor-nextos`, com normalização de
+O resultado é um único executável AArch64, `kotor-nextos`, com normalização de
 controles e framework ligados estaticamente. O ZIP não usa `run.sh` nem
 biblioteca de preload.
 
